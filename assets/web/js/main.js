@@ -3,6 +3,8 @@
   let lastView = '';
   let logSig = '';
   let logTimer = null;
+  let shellKeyHandler = null;
+  let shellResizeHandler = null;
 
   function mountShell() {
     lastView = '';
@@ -25,14 +27,12 @@
           '<nav class="nav" aria-label="Sections">' +
             '<span class="nav-pill" aria-hidden="true"></span>' +
             '<a class="nav-item" href="#mail" data-view="mail">' + UI.icon('mail') + '<span>' + UI.esc(I18N.t('Mail')) + '</span></a>' +
+            '<a class="nav-item" href="#direct" data-view="direct">' + UI.icon('bolt2') + '<span>' + UI.esc(I18N.t('Direct')) + '</span></a>' +
             '<a class="nav-item" href="#account" data-view="account">' + UI.icon('user') + '<span>' + UI.esc(I18N.t('Account')) + '</span></a>' +
             '<a class="nav-item" href="#docs" data-view="docs">' + UI.icon('code') + '<span>' + UI.esc(I18N.t('Docs')) + '</span></a>' +
             '<a class="nav-item" href="#logs" data-view="logs">' + UI.icon('clock') + '<span>' + UI.esc(I18N.t('Logs')) + '</span></a>' +
             '<a class="nav-item" href="#settings" data-view="settings">' + UI.icon('sliders') + '<span>' + UI.esc(I18N.t('Settings')) + '</span></a>' +
           '</nav>' +
-          '<div class="rail-foot">' +
-            '<div class="rail-build" id="rail-status"></div>' +
-          '</div>' +
         '</aside>' +
         '<div class="drawer-scrim" id="scrim"></div>' +
         '<main class="main" id="main"></main>' +
@@ -63,16 +63,20 @@
     toggle.addEventListener('click', () => setDrawer(!drawerOpen, false));
     scrim.addEventListener('click', () => setDrawer(false, true));
 
-    document.addEventListener('keydown', (e) => {
+    if (shellKeyHandler) document.removeEventListener('keydown', shellKeyHandler, true);
+    shellKeyHandler = (e) => {
       if (e.key === 'Escape' && drawerOpen) {
         e.stopPropagation();
         setDrawer(false, true);
       }
-    }, true);
+    };
+    document.addEventListener('keydown', shellKeyHandler, true);
 
-    window.addEventListener('resize', () => {
+    if (shellResizeHandler) window.removeEventListener('resize', shellResizeHandler);
+    shellResizeHandler = () => {
       if (drawerOpen && window.innerWidth > 900) setDrawer(false, false);
-    });
+    };
+    window.addEventListener('resize', shellResizeHandler);
 
     root.querySelector('.nav').addEventListener('click', (e) => {
       const link = e.target.closest('[data-view]');
@@ -124,12 +128,6 @@
       else item.removeAttribute('aria-current');
     });
     movePill();
-    const stamp = document.getElementById('rail-status');
-    if (stamp) {
-      stamp.textContent = s.session.connected
-        ? (s.session.email || I18N.t('Connected'))
-        : I18N.t('Not connected yet');
-    }
   }
 
   function renderView() {
@@ -146,6 +144,7 @@
     else if (s.view === 'logs') renderLogs(main);
     else if (s.view === 'settings') renderSettings(main);
     else if (s.view === 'account') renderAccount(main);
+    else if (s.view === 'direct') renderDirect(main);
     else renderMail(main);
     syncRail();
   }
@@ -162,7 +161,7 @@
       Store.set({ selectedModel: (data && data.selected) || value });
       UI.toast(I18N.t('Model set to ') + Store.get().selectedModel, 'ok');
       const native = document.querySelector('#mail-model,#set-model');
-      if (native && UI.syncSel) UI.syncSel(native.closest('.sel') || native);
+      if (native && UI.syncSel) UI.syncSel(native);
     } catch (err) {
       UI.toast(err.message, 'err');
     }
@@ -176,7 +175,7 @@
         UI.field('f-email', I18N.t('Account'), '', { type: 'email', placeholder: 'name@example.com', autocomplete: 'email' }) +
         '<div style="margin-top:14px" id="otp-slot"></div>',
       footer:
-        '<button class="btn" data-close>' + UI.esc(I18N.t('Close')) + '</button>' +
+        '<button class="btn btn-ghost" data-close>' + UI.esc(I18N.t('Close')) + '</button>' +
         '<button class="btn" data-send>' + UI.esc(I18N.t('Send code')) + '</button>' +
         '<button class="btn btn-primary" data-verify disabled>' + UI.esc(I18N.t('Verify')) + '</button>',
     });
@@ -254,6 +253,201 @@
     } catch (err) {
       UI.toast(err.message, 'err');
     }
+  }
+
+  function renderDirect(main) {
+    const s = Store.get();
+    main.innerHTML =
+      '<header class="topbar">' +
+        '<div><h1>' + UI.esc(I18N.t('Direct')) + '</h1>' +
+        '<p class="sub">' + UI.esc(I18N.t('List Gmail straight from the Today connector api, no model prompt')) + '</p></div>' +
+        '<div class="topbar-actions">' +
+          '<button class="btn" data-act="direct-refresh">' + UI.icon('refresh') + UI.esc(I18N.t('Refresh')) + '</button>' +
+        '</div>' +
+      '</header>' +
+      '<section class="panel lg" style="margin-bottom:20px">' +
+        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Connect Gmail account')) + '</span></div>' +
+        '<div class="srow"><div><div class="d">' +
+          UI.esc(I18N.t('Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.')) +
+        '</div></div>' +
+        '<div class="v ctl">' +
+          '<button class="btn btn-primary" data-act="direct-connect">' + UI.icon('plus') + UI.esc(I18N.t('Connect Gmail')) + '</button>' +
+          '<button class="btn btn-danger" data-act="direct-disconnect">' + UI.icon('trash') + UI.esc(I18N.t('Disconnect Gmail')) + '</button>' +
+        '</div></div>' +
+        '<div class="srow"><div class="d connect-box" id="direct-connect-box">' + UI.esc(I18N.t('Connect Gmail to generate a sign in link.')) + '</div></div>' +
+      '</section>' +
+      '<section class="panel lg">' +
+        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Accounts')) + '</span>' +
+          '<span class="tag" id="direct-count">0</span></div>' +
+        '<div class="srow quota-row"><div class="d" id="direct-limits">' + UI.esc(I18N.t('Loading')) + '</div></div>' +
+        '<div id="direct-accounts"><div class="srow"><div class="d">' + UI.esc(I18N.t('Loading')) + '</div></div></div>' +
+      '</section>';
+
+    main.querySelector('[data-act="direct-refresh"]').addEventListener('click', async () => {
+      await Store.loadSession();
+      renderView();
+    });
+    main.querySelector('[data-act="direct-connect"]').addEventListener('click', async () => {
+      const box = document.getElementById('direct-connect-box');
+      try {
+        const data = await GmailAPI.mailDirectConnect();
+        box.innerHTML =
+          '<div>' + UI.esc(I18N.t('Open this link and sign in with the Google account to connect:')) + '</div>' +
+          '<div class="connect-actions">' +
+            '<a class="btn btn-tinted" href="' + UI.esc(data.authorization_url) + '" target="_blank" rel="noreferrer">' + UI.icon('bolt2', 'ico-sm') + UI.esc(I18N.t('Open')) + '</a>' +
+            '<button class="btn btn-sm" data-act="direct-copy-link" type="button" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button>' +
+          '</div><div class="d" id="direct-poll">' + UI.esc(I18N.t('Waiting for the sign in to finish')) + '</div>';
+        box.querySelector('[data-act="direct-copy-link"]').addEventListener('click', (e) => {
+          UI.copyText(data.authorization_url, e.currentTarget);
+          UI.toast(I18N.t('Tunnel link copied'), 'ok');
+        });
+        let tries = 0;
+        const poll = setInterval(async () => {
+          tries += 1;
+          if (tries > 72) {
+            clearInterval(poll);
+            return;
+          }
+          try {
+            const status = await GmailAPI.mailDirectConnectStatus(data.state);
+            const line = document.getElementById('direct-poll');
+            if (!line) {
+              clearInterval(poll);
+              return;
+            }
+            if (status.done && status.error_code) {
+              clearInterval(poll);
+              line.textContent = status.error_code + ' — ' + (status.error_message || '');
+              UI.toast(status.error_code, 'err');
+            } else if (status.done) {
+              clearInterval(poll);
+              line.textContent = status.email
+                ? I18N.t('Connected') + ' ' + status.email
+                : I18N.t('Connected');
+              UI.toast(I18N.t('Connected'), 'ok');
+              loadDirectList();
+            } else {
+              line.textContent = I18N.t('Waiting for the sign in to finish') + ' (' + status.status + ')';
+            }
+          } catch (err) {
+            clearInterval(poll);
+          }
+        }, 5000);
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    });
+    const disconnectBtn = main.querySelector('[data-act="direct-disconnect"]');
+    const armLabel = () => {
+      const armed = disconnectBtn.dataset.arm === '1';
+      disconnectBtn.classList.toggle('btn-confirm', armed);
+      disconnectBtn.classList.toggle('btn-danger', !armed);
+      disconnectBtn.innerHTML = UI.icon('trash') + UI.esc(armed ? I18N.t('Confirm disconnect') : I18N.t('Disconnect Gmail'));
+    };
+    let disarmTimer = null;
+    disconnectBtn.addEventListener('click', async () => {
+      if (disconnectBtn.dataset.arm !== '1') {
+        disconnectBtn.dataset.arm = '1';
+        armLabel();
+        clearTimeout(disarmTimer);
+        disarmTimer = setTimeout(() => {
+          disconnectBtn.dataset.arm = '';
+          armLabel();
+        }, 4000);
+        return;
+      }
+      clearTimeout(disarmTimer);
+      disconnectBtn.dataset.arm = '';
+      armLabel();
+      const box = document.getElementById('direct-connect-box');
+      try {
+        await GmailAPI.mailDirectDisconnect();
+        box.textContent = I18N.t('The Gmail connection was removed');
+        UI.toast(I18N.t('The Gmail connection was removed'), 'ok');
+        loadDirectList();
+      } catch (err) {
+        box.textContent = err.message;
+        UI.toast(err.message, 'err');
+      }
+    });
+    async function loadDirectList() {
+      const box = document.getElementById('direct-accounts');
+      if (!box) return;
+      box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(I18N.t('Loading')) + '</div></div>';
+      try {
+        const data = await GmailAPI.mailDirectAccounts();
+        const rows = data.connections || [];
+        const emails = data.gmail_accounts || [];
+        const count = document.getElementById('direct-count');
+        if (count) count.textContent = String(emails.length);
+        const limits = data.limits || {};
+        const used = limits.current_google_accounts;
+        const max = limits.max_google_accounts;
+        const limitLine = document.getElementById('direct-limits');
+        if (limitLine) {
+          limitLine.textContent =
+            (used != null && max != null) ? (used + ' / ' + max + ' ' + I18N.t('Gmail slots used')) : '-';
+        }
+        box.innerHTML = rows.length
+          ? rows.map((row) => {
+              const email = row.email || '';
+              const status = String(row.status || '-');
+              const ok = status.toLowerCase() === 'active' || status.toLowerCase() === 'connected';
+              const conn = String(row.connectionId || row.connection_id || row.id || email);
+              const initial = (email.trim().charAt(0) || '?').toUpperCase();
+              return '<div class="acct-row">' +
+                '<span class="acct-ava" aria-hidden="true">' + UI.esc(initial) + '</span>' +
+                '<div class="acct-main">' +
+                  '<span class="acct-email">' + UI.esc(email || '-') + '</span>' +
+                  '<span class="acct-sub">' + UI.esc(I18N.t('Connected Gmail account')) + '</span>' +
+                '</div>' +
+                '<span class="acct-state' + (ok ? ' ok' : '') + '">' + UI.esc(status) + '</span>' +
+                '<div class="acct-acts">' +
+                  '<button class="btn btn-sm" type="button" data-copy="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' +
+                  UI.icon('copy', 'ico-sm') + '</button>' +
+                  '<button class="btn btn-sm btn-danger" type="button" data-disconnect="' + UI.esc(conn) + '" data-email="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Disconnect Gmail')) + '" aria-label="' + UI.esc(I18N.t('Disconnect Gmail')) + '">' +
+                  UI.icon('trash', 'ico-sm') + '</button>' +
+                '</div>' +
+              '</div>';
+            }).join('')
+          : '<div class="srow"><div class="d">' + UI.esc(I18N.t('No Gmail accounts connected')) + '</div></div>';
+        box.querySelectorAll('[data-copy]').forEach((button) => {
+          button.addEventListener('click', () => {
+            UI.copyText(button.getAttribute('data-copy'), button);
+            UI.toast(I18N.t('Copied'), 'ok');
+          });
+        });
+        box.querySelectorAll('[data-disconnect]').forEach((button) => {
+          button.addEventListener('click', async () => {
+            const conn = button.getAttribute('data-disconnect') || '';
+            const email = button.getAttribute('data-email') || conn;
+            if (!conn && !email) {
+              UI.toast(I18N.t('Could not load'), 'err');
+              return;
+            }
+            const yes = await UI.confirm({
+              title: I18N.t('Disconnect Gmail'),
+              body: I18N.t('Remove this Gmail from the Today account?') + ' ' + email,
+              confirmText: I18N.t('Confirm disconnect'),
+              danger: true,
+            });
+            if (!yes) return;
+            try {
+              button.disabled = true;
+              await GmailAPI.mailDirectDisconnect(conn, email);
+              UI.toast(I18N.t('The Gmail connection was removed'), 'ok');
+              await loadDirectList();
+            } catch (err) {
+              button.disabled = false;
+              UI.toast(err.message, 'err');
+            }
+          });
+        });
+      } catch (err) {
+        box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(err.message) + '</div></div>';
+      }
+    }
+    loadDirectList();
   }
 
   function renderMail(main) {
@@ -343,12 +537,27 @@
         box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(I18N.t('No emails found')) + '</div></div>';
         return;
       }
-      box.innerHTML = accounts.map((account, i) =>
-        '<div class="srow" style="--i:' + i + '">' +
-          '<div><div class="k">' + UI.esc(account) + '</div>' +
-            '<div class="d">' + UI.esc(I18N.t('Connected Gmail account')) + '</div></div>' +
-        '</div>'
-      ).join('');
+      box.innerHTML = accounts.map((account) => {
+        const email = String(account || '');
+        const initial = (email.trim().charAt(0) || '?').toUpperCase();
+        return '<div class="acct-row">' +
+          '<span class="acct-ava" aria-hidden="true">' + UI.esc(initial) + '</span>' +
+          '<div class="acct-main">' +
+            '<span class="acct-email">' + UI.esc(email || '-') + '</span>' +
+            '<span class="acct-sub">' + UI.esc(I18N.t('Connected Gmail account')) + '</span>' +
+          '</div>' +
+          '<div class="acct-acts">' +
+            '<button class="btn btn-sm" type="button" data-copy="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' +
+            UI.icon('copy', 'ico-sm') + '</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+      box.querySelectorAll('[data-copy]').forEach((button) => {
+        button.addEventListener('click', () => {
+          UI.copyText(button.getAttribute('data-copy'), button);
+          UI.toast(I18N.t('Copied'), 'ok');
+        });
+      });
     } catch (err) {
       if (count) count.textContent = '0';
       if (box) box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(err.message) + '</div></div>';
@@ -366,14 +575,24 @@
       box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(I18N.t('No emails found')) + '</div></div>';
       return;
     }
-    box.innerHTML = s.messages.map((item, i) =>
-      '<button class="srow" type="button" data-mail="' + UI.esc(item.id) + '" style="--i:' + i + ';width:100%;text-align:left;cursor:pointer">' +
-        '<div><div class="k">' + UI.esc(item.from || '(unknown)') + ' · ' + UI.esc(item.date || '') + '</div>' +
-          '<div class="d">' + UI.esc(item.subject || '(no subject)') +
-          (item.snippet ? ': ' + UI.esc(item.snippet) : '') + '</div></div>' +
-        '<div class="v">' + UI.icon('chevron', 'ico-sm') + '</div>' +
-      '</button>'
-    ).join('');
+    const selId = s.selected && s.selected.id;
+    box.innerHTML = s.messages.map((item) => {
+      const from = item.from || '(unknown)';
+      const initial = (from.trim().charAt(0) || '?').toUpperCase();
+      const isSel = selId && item.id === selId;
+      return '<button class="mail-item' + (isSel ? ' is-sel' : '') + '" type="button" data-mail="' + UI.esc(item.id) + '">' +
+        '<span class="mail-ava" aria-hidden="true">' + UI.esc(initial) + '</span>' +
+        '<span class="mail-body">' +
+          '<span class="mail-top">' +
+            '<span class="mail-from">' + UI.esc(from) + '</span>' +
+            '<span class="mail-date">' + UI.esc(item.date || '') + '</span>' +
+          '</span>' +
+          '<span class="mail-sub">' + UI.esc(item.subject || '(no subject)') + '</span>' +
+          (item.snippet ? '<span class="mail-snip">' + UI.esc(item.snippet) + '</span>' : '') +
+        '</span>' +
+        UI.icon('chevron', 'ico-sm') +
+      '</button>';
+    }).join('');
     box.querySelectorAll('[data-mail]').forEach((btn) => {
       btn.addEventListener('click', () => loadMail(btn.dataset.mail));
     });
@@ -402,14 +621,14 @@
       '<div class="srow"><div><div class="k">' + UI.esc(label) + '</div></div>' +
       '<div class="v">' + UI.esc(value == null || value === '' ? '-' : value) + '</div></div>';
     detail.innerHTML =
-      '<div class="panel-head"><span class="ph-title">' + UI.esc(mail.subject || '(no subject)') + '</span>' +
+      '<div class="panel-head"><span class="detail-title">' + UI.esc(mail.subject || '(no subject)') + '</span>' +
         '<span class="tag">' + (mail.truncated ? UI.esc(I18N.t('Truncated')) : UI.esc(I18N.t('full'))) + '</span></div>' +
       kv(I18N.t('From'), mail.from) +
       kv(I18N.t('To'), mail.to) +
       (mail.cc ? kv('Cc', mail.cc) : '') +
       kv(I18N.t('Date'), mail.date) +
       kv(I18N.t('Attachments'), (mail.attachments || []).join(', ')) +
-      '<pre class="code" style="margin:14px 0 4px;white-space:pre-wrap">' + UI.esc(mail.body_text || '') + '</pre>';
+      '<pre class="code detail-body">' + UI.esc(mail.body_text || '') + '</pre>';
   }
 
   function renderAccount(main) {
@@ -769,7 +988,6 @@
     langSel.addEventListener('change', () => {
       Prefs.setLocale(langSel.value);
       mountShell();
-      renderView();
     });
 
     document.getElementById('set-model').addEventListener('change', (e) => pickModel(e.target.value));
