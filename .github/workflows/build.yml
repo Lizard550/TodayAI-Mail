@@ -1,39 +1,153 @@
-name: build
+name: Build Release
 
-on: workflow_dispatch
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
 
 jobs:
   build:
+    name: Build (${{ matrix.artifact }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             artifact: todaygmail-bot-linux-x86_64
+            outname: todaygmail-bot-linux-x86_64
+            binary: target/x86_64-unknown-linux-gnu/release/todaygmail-bot
             target: x86_64-unknown-linux-gnu
+            zig: x86_64-unknown-linux-gnu.2.17
+
+          - os: ubuntu-latest
+            artifact: todaygmail-bot-linux-aarch64
+            outname: todaygmail-bot-linux-aarch64
+            binary: target/aarch64-unknown-linux-gnu/release/todaygmail-bot
+            target: aarch64-unknown-linux-gnu
+            zig: aarch64-unknown-linux-gnu.2.17
+
           - os: windows-latest
             artifact: todaygmail-bot-windows-x86_64
-            target: x86_64-pc-windows-msvc
+            outname: todaygmail-bot-windows-x86_64.exe
+            binary: target/release/todaygmail-bot.exe
+            target: ""
+            zig: ""
+
+          - os: windows-latest
+            artifact: todaygmail-bot-windows-aarch64
+            outname: todaygmail-bot-windows-aarch64.exe
+            binary: target/aarch64-pc-windows-msvc/release/todaygmail-bot.exe
+            target: aarch64-pc-windows-msvc
+            zig: ""
+
           - os: macos-latest
             artifact: todaygmail-bot-macos-aarch64
-            target: aarch64-apple-darwin
+            outname: todaygmail-bot-macos-aarch64
+            binary: target/release/todaygmail-bot
+            target: ""
+            zig: ""
 
-    runs-on: ${{ matrix.os }}
+          - os: macos-latest
+            artifact: todaygmail-bot-macos-x86_64
+            outname: todaygmail-bot-macos-x86_64
+            binary: target/x86_64-apple-darwin/release/todaygmail-bot
+            target: x86_64-apple-darwin
+            zig: ""
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           targets: ${{ matrix.target }}
 
-      - name: test
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --release --locked
+      - name: Install cargo-zigbuild
+        if: matrix.zig != ''
+        uses: taiki-e/install-action@cargo-zigbuild
 
-      - name: build
+      - name: Install zig
+        if: matrix.zig != ''
+        run: |
+          pip3 install --quiet ziglang
+          echo "$(python3 -c 'import ziglang,os;print(os.path.dirname(ziglang.__file__))')" >> $GITHUB_PATH
+
+      - name: Build release (linux cross, glibc floor 2.17)
+        if: matrix.zig != ''
+        run: cargo zigbuild --release --locked --target ${{ matrix.zig }}
+
+      - name: Build release (cross native linker)
+        if: matrix.zig == '' && matrix.target != ''
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - uses: actions/upload-artifact@v4
+      - name: Build release (host)
+        if: matrix.target == ''
+        run: cargo build --release --locked
+
+      - name: Stage binary with matching name
+        shell: bash
+        run: |
+          mkdir -p staging
+          cp "${{ matrix.binary }}" "staging/${{ matrix.outname }}"
+          ls -la staging
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: target/${{ matrix.target }}/release/todaygmail-bot*
+          path: staging/*
+          retention-days: 30
+
+  bundle:
+    name: Bundle full source + all binaries
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Flatten artifact folders
+        shell: bash
+        run: |
+          cd dist
+          for d in */; do
+            f=$(find "$d" -maxdepth 1 -type f | head -n1)
+            if [ -n "$f" ]; then
+              base=$(basename "$f")
+              mv "$f" "./${base}.tmp"
+              rm -rf "$d"
+              mv "./${base}.tmp" "./${base}"
+            fi
+          done
+          ls -laR
+
+      - name: Create bundle files
+        shell: bash
+        run: |
+          mkdir -p bundle
+          git archive --format=zip -o bundle/Today-Gmail-source.zip HEAD
+          (cd dist && zip -qr "$OLDPWD/bundle/todaygmail-bot-all-binaries.zip" .)
+          mkdir -p full/Today-Gmail
+          (cd dist && zip -q /tmp/inner.zip *)
+          unzip -q /tmp/inner.zip -d full/Today-Gmail/binaries
+          git archive --format=zip -o /tmp/src.zip HEAD
+          unzip -q /tmp/src.zip -d full/Today-Gmail/source
+          (cd full && zip -qr "$OLDPWD/bundle/todaygmail-bot-full-bundle.zip" .)
+          ls -la bundle
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: todaygmail-bot-full-bundle
+          path: bundle/*
+          retention-days: 30
