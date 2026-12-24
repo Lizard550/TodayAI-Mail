@@ -7,23 +7,35 @@ only counts as done when a build or a live check backs it.
 
 | Area | Feature | State |
 | --- | --- | --- |
-| Mail | `POST /api/mail/list`, all connected Gmail accounts, no limit | done |
+| Mail | `POST /api/mail/list`, all connected Gmail accounts through the direct connector api, no chat prompt, no cache | done |
+| Mail | `POST /api/mail/direct/accounts`, accounts plus limits and connection ids; at most 5 Gmail accounts per Today account | done |
+| Mail | `POST /api/mail/direct/connect` and `/connect/status`, add a Gmail account through connector OAuth, full key only | done |
+| Mail | `POST /api/mail/direct/disconnect`, remove one Gmail account by connectionId, full key only | done |
 | Mail | `POST /api/mail/inbox`, from and to required, limit clamped to 25 | done |
 | Mail | `POST /api/mail/get`, full body of one email | done |
 | Mail | metadata only inbox, newest first | done |
-| Mail | list cache and detail cache with per route seconds | done |
+| Mail | subject, since and unread filters on inbox and message list | done |
+| Mail | extracted `otp` and `urls` on list, inbox and get, validated locally against the returned text | done |
+| Mail | date normalized to ISO 8601 when the source parses with confidence, original string otherwise | done |
+| Mail | list cache and detail cache with per route seconds, `fresh: true` bypasses the cache | done |
 | Mail | one dedicated prompt per resource type, JSON only reply | done |
 | Mail | live check order in every prompt, no answer from memory | done |
 | Mail | anchor based reply picking, no ownership requirement | done |
-| Mail | completeness gate, isFinal or completed state plus 2s quiet window | done |
-| Mail | one prompt per request, no retry prompt | done |
+| Mail | completeness gate, reply accepted once complete and unchanged between polls | done |
+| Mail | one prompt per request, one repair prompt when a get reply cannot be parsed | done |
 | Models | live list from the account catalog, disabled skipped | done |
 | Models | selection switch with read back verify | done |
 | Models | plan refusal carries the model name in the message | done |
 | Session | email code login from the panel and the cli | done |
-| Session | session saved with owner only permission | done |
+| Session | session encrypted at rest under a key derived from `server.api_key`, plaintext files migrated automatically | done |
 | Session | logout removes the saved session | done |
+| Security | `server.api_key` required in the `X-API-Key` header on every `/api/*` route; non loopback bind and tunnel refuse without it | done |
+| Security | `server.readonly_api_key` reaches only the read routes, `403` elsewhere | done |
+| Security | login rate limit, 5 code sends and 10 verify tries per email per minute | done |
+| Security | mail rate limit per key identity, `server.mail_rate_limit_per_minute`, default 60 | done |
+| Security | audit log `database/audit.jsonl` with rotation, read back through `GET /api/audit`, full key only | done |
 | Ops | panel embedded in the binary, 7 language i18n | done |
+| Ops | OpenAPI 3.0 spec at `GET /openapi.yaml`, Swagger UI at `GET /docs` | done |
 | Ops | request log view, memory cap 500, jsonl on disk | done |
 | Ops | every api call printed to the console with a color | done |
 | Ops | `Cache-Control: no-store` on every asset | done |
@@ -32,18 +44,14 @@ only counts as done when a build or a live check backs it.
 | Ops | `run.sh` and `run.bat` with the same subcommands | done |
 | Ops | release workflow, 6 targets, full bundle | done |
 | Ops | Dockerfile and compose | done |
-| Mail | date range filter on inbox | next |
-| Mail | unread filter on inbox | next |
-| Mail | full body request by id without a subject | next |
 | Ops | config edited from the panel | next |
 | Ops | multi Today account pool | next |
 
 ## Next in line
 
-1. date and unread filters on the inbox route, both already carried in the query
-2. config edits from the panel with a restart notice
-3. a second Today account, round robin like the reference bridge
-4. log export for a date range
+1. config edits from the panel with a restart notice
+2. a second Today account, round robin like the reference bridge
+3. log export for a date range
 
 ## Not planned
 

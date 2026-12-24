@@ -33,7 +33,8 @@ curl http://127.0.0.1:8787/api/session -H 'X-API-Key: your-password'
 
 An optional second password, `server.readonly_api_key`, can be sent in the
 same header instead. It only reaches the read routes: `GET /api/session`,
-`POST /api/mail/list`, `POST /api/mail/inbox`, `POST /api/mail/get`,
+`POST /api/mail/list`, `POST /api/mail/direct/accounts`,
+`POST /api/mail/inbox`, `POST /api/mail/get`,
 `GET /api/models` and `GET /api/settings`. Every other route answers `403`
 with error `forbidden`, so the readonly key is the one to hand to a bot
 that only reads mail. It only takes effect when `api_key` is also set, and
@@ -109,17 +110,74 @@ Answers `{ "ok": true }`. The saved session is deleted.
 
 ### POST /api/mail/list
 
-An empty object body `{}` lists every Gmail account connected to the Today account. Giving `from` or `to` lists messages instead, like the inbox route.
+An empty object body `{}` lists every Gmail account connected to the Today
+account through the direct connector api, with no chat prompt and no reply
+cache, in the same shape as the direct accounts route below including
+`limits` and `connections`. Giving `from` or `to` lists messages instead,
+like the inbox route.
+
+Message replies are cached for `mail.list_cache_seconds`. Send
+`"fresh": true` in the body to bypass that cache, ask Today again, and
+refresh the cache. Use fresh when polling for a one time code, where a
+cached reply can be stale. The same fresh field works on the inbox and get
+routes. Mail routes are rate limited per key identity, see the 429 row
+above.
+
+### POST /api/mail/direct/accounts
+
+Lists the Gmail accounts connected to the Today account through the Today
+connector api directly, with no chat prompt and no reply cache. The
+readonly key may use this route. An empty object body is enough:
 
 ```json
-{ "ok": true, "gmail_accounts": ["you@gmail.com", "other@gmail.com"] }
+{
+  "ok": true,
+  "gmail_accounts": ["you@gmail.com", "other@gmail.com"],
+  "limits": { "max_google_accounts": 5, "current_google_accounts": 2 },
+  "connections": [
+    {
+      "email": "you@gmail.com",
+      "connectionId": "the id to disconnect with",
+      "provider": "google",
+      "status": "connected",
+      "connectedAt": "2026-12-24T10:00:00Z"
+    }
+  ]
+}
 ```
 
-The reply is cached for `mail.list_cache_seconds`. Send `"fresh": true`
-in the body to bypass the cache, ask Today again, and refresh the cache.
-Use fresh when polling for a one time code, where a cached reply can be
-stale. The same fresh field works on the inbox and get routes. Mail
-routes are rate limited per key identity, see the 429 row above.
+Today allows at most 5 Gmail accounts per Today account; `limits` reports
+the cap and how many slots are used. This is the same reply an empty body
+`POST /api/mail/list` returns.
+
+### POST /api/mail/direct/connect
+
+Full key only; the readonly key gets `403`. Starts the connector OAuth
+flow for connecting another Gmail account. Empty object body, answers:
+
+```json
+{ "ok": true, "authorization_url": "https://...", "state": "...", "expires_in_seconds": 1800 }
+```
+
+Open `authorization_url` in a browser to approve the connection, then poll
+the status route with `state`.
+
+### POST /api/mail/direct/connect/status
+
+Full key only. Body `{ "state": "..." }` from the connect reply. Answers:
+
+```json
+{ "ok": true, "status": "pending", "done": false, "email": "", "error_code": "", "error_message": "" }
+```
+
+`done` turns true once the status leaves the pending states; `email`
+carries the connected account label once known.
+
+### POST /api/mail/direct/disconnect
+
+Full key only. Body `{ "connectionId": "..." }`, copied from a direct
+accounts reply. Removes that Gmail connection and answers
+`{ "ok": true }`.
 
 ### POST /api/mail/inbox
 
@@ -299,10 +357,18 @@ key is configured:
 
 ## How a mail request runs
 
-Each mail request sends exactly one fixed prompt to the connected Today
-account. The prompt orders a live check, never an answer from memory, and
-demands one JSON shape per resource type: a list of accounts for
-`gmail_accounts`, an inbox listing for `messages`. The panel polls the Today
-conversation, accepts the reply only when the message reports itself complete
-and the text has been quiet for two seconds, then validates the JSON before it
-returns. One prompt per request, no retry prompt.
+Listing the connected Gmail accounts does not use a prompt at all: the
+direct accounts route, and an empty body mail list call, read them from the
+Today connector api in about a second, with the account limits and
+connection ids included. Connecting or disconnecting a Gmail account also
+runs through that connector api, from the panel or the direct routes.
+
+Reading messages still sends exactly one fixed prompt to the connected
+Today account. The prompt orders a live check, never an answer from
+memory, and demands one JSON shape: an inbox listing for `messages`, one
+full email for `message`. The panel polls the Today conversation and
+accepts the reply as soon as the message reports itself complete and the
+text stops changing between polls, then validates the JSON before it
+returns, which keeps a chat read to a few seconds. One prompt per
+request; a get reply that cannot be parsed is asked once more with a
+repair prompt.
