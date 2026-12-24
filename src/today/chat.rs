@@ -157,25 +157,11 @@ impl Client {
         let fresh_body = json!({
             "body": { "parts": parts },
             "clientMessageId": client_message_id,
-            "isMainChat": true,
-            "conversationId": "main"
+            "isMainChat": true
         });
-        let mut result = self
+        let (status, value) = self
             .api(account, Method::POST, "/v1/messages", &[], Some(fresh_body))
             .await?;
-        if result.0 >= 400 {
-            let retry_part = Uuid::new_v4().to_string();
-            let retry_parts = json!([{ "id": retry_part, "type": "text", "text": prompt }]);
-            let main_body = json!({
-                "body": { "parts": retry_parts },
-                "clientMessageId": client_message_id,
-                "isMainChat": true
-            });
-            result = self
-                .api(account, Method::POST, "/v1/messages", &[], Some(main_body))
-                .await?;
-        }
-        let (status, value) = result;
         if status >= 400 {
             return Err(AppError::upstream(format!(
                 "the Today chat api answered status {}",
@@ -189,7 +175,12 @@ impl Client {
             user_message_id: pick(&data, &["messageId"]),
             initial: None,
         };
-        if let Some(message) = data.get("canonicalMessage") {
+        let holder = data
+            .get("canonicalMessage")
+            .or_else(|| value.get("canonicalMessage"))
+            .or_else(|| data.get("message"))
+            .or_else(|| value.get("message"));
+        if let Some(message) = holder {
             let parsed = Canonical::from_value(message);
             if !parsed.id.is_empty() {
                 turn.user_message_id = parsed.id.clone();
@@ -198,7 +189,9 @@ impl Client {
             if !inner.is_empty() && inner != "main" {
                 turn.conversation_id = inner;
             }
-            turn.initial = Some(parsed);
+            if !parsed.text.trim().is_empty() || !parsed.id.is_empty() {
+                turn.initial = Some(parsed);
+            }
         }
         if turn.conversation_id.is_empty() {
             turn.conversation_id = String::from("main");
