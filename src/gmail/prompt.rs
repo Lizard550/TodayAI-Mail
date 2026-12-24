@@ -1,0 +1,140 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub unread: Option<bool>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+impl ListQuery {
+    pub fn normalized(&self) -> ListQuery {
+        let clean = |value: &Option<String>| {
+            value
+                .as_ref()
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+        };
+        ListQuery {
+            from: clean(&self.from),
+            to: clean(&self.to),
+            subject: clean(&self.subject),
+            since: clean(&self.since),
+            unread: self.unread,
+            limit: self.limit.map(|value| value.clamp(1, 25)),
+        }
+    }
+
+    pub fn cache_key(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GetQuery {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+impl GetQuery {
+    pub fn cache_key(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    pub fn has_locator(&self) -> bool {
+        let non_empty = |value: &Option<String>| {
+            value
+                .as_ref()
+                .map(|item| !item.trim().is_empty())
+                .unwrap_or(false)
+        };
+        non_empty(&self.id) || non_empty(&self.from) || non_empty(&self.subject)
+    }
+}
+
+pub fn accounts_prompt() -> String {
+    let mut lines = Vec::new();
+    lines.push("List every Gmail account connected to this Today account.".to_string());
+    lines.push("Check the connected Gmail accounts live right now. Do not rely on memory or any earlier answer in this conversation.".to_string());
+    lines.push("Reply ONLY with JSON exactly in this shape, nothing else:".to_string());
+    lines.push("{\"gmail_accounts\":[\"Example@gmail.com\",\"Example@gmail.com\"]}".to_string());
+    lines.push("Never add explanations, never invent addresses. If none is connected, reply {\"gmail_accounts\":[]}.".to_string());
+    lines.join("\n")
+}
+
+pub fn inbox_prompt(query: &ListQuery) -> String {
+    let mut lines = Vec::new();
+    if let Some(from) = &query.from {
+        lines.push(format!(
+            "List the newest emails sent by \"{}\" in the Gmail inbox of \"{}\", newest first.",
+            from,
+            query.to.clone().unwrap_or_default()
+        ));
+    } else {
+        lines.push(format!(
+            "List the newest emails in the Gmail inbox of \"{}\", newest first.",
+            query.to.clone().unwrap_or_default()
+        ));
+    }
+    match query.limit {
+        Some(value) => lines.push(format!(
+            "Return at most {} emails. If there are fewer, return all of them.",
+            value
+        )),
+        None => lines.push("Return all of them.".to_string()),
+    }
+    lines.push("For each email include: id, from, to, subject, date, snippet, unread.".to_string());
+    lines.push("Read the Gmail inbox live right now. Do not rely on memory or any earlier answer in this conversation.".to_string());
+    lines.push("Reply ONLY with JSON exactly in this shape, nothing else:".to_string());
+    lines.push("{\"ok\":true,\"messages\":[{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"subject\":\"\",\"date\":\"\",\"snippet\":\"\",\"unread\":false}]}".to_string());
+    lines.push("Never include the full body, never invent emails. If nothing matches, reply {\"ok\":true,\"messages\":[]}.".to_string());
+    lines.join("\n")
+}
+
+pub fn get_prompt(query: &GetQuery) -> String {
+    let mut lines = Vec::new();
+    lines.push("You are Today Gmail, a JSON only mail backend. Use the Gmail connection of this account. Task GET ONE EMAIL. Return ONLY one JSON object with no markdown and no prose.".to_string());
+    lines.push("Schema: {\"ok\":true,\"message\":{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"cc\":\"\",\"subject\":\"\",\"date\":\"\",\"body_text\":\"\",\"attachments\":[],\"truncated\":false}}".to_string());
+    lines.push("Rules: return the complete plain text body, never summarize, set truncated true only if the body was cut, never invent data, if no email matches return {\"ok\":false,\"error\":\"not_found\"}.".to_string());
+    if let Some(id) = &query.id {
+        lines.push(format!("Target id: {}", id));
+    }
+    if let Some(from) = &query.from {
+        lines.push(format!("Target from: {}", from));
+    }
+    if let Some(to) = &query.to {
+        lines.push(format!("Target to: {}", to));
+    }
+    if let Some(subject) = &query.subject {
+        lines.push(format!("Target subject: {}", subject));
+    }
+    if let Some(date) = &query.date {
+        lines.push(format!("Target date: {}", date));
+    }
+    lines.join("\n")
+}
+
+pub fn repair_prompt(original: &str, raw: &str) -> String {
+    let cut: String = raw.chars().take(4000).collect();
+    format!(
+        "Your previous answer was not valid JSON for the required schema. Return ONLY the corrected JSON object with no markdown and no prose.\nTask: {}\nPrevious answer: {}",
+        original.trim(), cut
+    )
+}
