@@ -1,0 +1,11 @@
+services:
+  todaygmail:
+    build: .
+    image: todaygmail:latest
+    container_name: todaygmail
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./database:/data/database
+      - ./config.json:/data/config.json
