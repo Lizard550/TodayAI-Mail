@@ -59,7 +59,7 @@ Every route answers with:
 | 400 | the body is not parseable or misses a required field |
 | 401 | the `X-API-Key` header is missing or wrong |
 | 403 | the readonly api key was used on a route it cannot reach |
-| 429 | login code or verify attempts for one email exceeded the per minute limit (5 code sends, 10 verify tries) |
+| 429 | a per minute limit was exceeded: login code or verify attempts for one email (5 code sends, 10 verify tries), or mail requests beyond `server.mail_rate_limit_per_minute` for one key identity (full and readonly counted separately, default 60, zero disables the mail limit) |
 | 502 | the Today upstream failed, refused or timed out |
 
 ## Health
@@ -115,8 +115,11 @@ An empty object body `{}` lists every Gmail account connected to the Today accou
 { "ok": true, "gmail_accounts": ["you@gmail.com", "other@gmail.com"] }
 ```
 
-There is no limit on this route. The reply is cached for
-`mail.list_cache_seconds`.
+The reply is cached for `mail.list_cache_seconds`. Send `"fresh": true`
+in the body to bypass the cache, ask Today again, and refresh the cache.
+Use fresh when polling for a one time code, where a cached reply can be
+stale. The same fresh field works on the inbox and get routes. Mail
+routes are rate limited per key identity, see the 429 row above.
 
 ### POST /api/mail/inbox
 
@@ -137,16 +140,29 @@ is being read. `limit` is optional and clamped to 25.
       "to": "you@gmail.com",
       "subject": "",
       "date": "",
-      "snippet": "",
-      "unread": false
+      "snippet": "Use A7K9-2QX4 to continue",
+      "unread": false,
+      "otp": "A7K9-2QX4",
+      "urls": []
     }
   ]
 }
 ```
 
-Metadata only, newest first. If there are fewer emails than the limit, all of
-them are returned. When nothing matches the reply is
-`{ "ok": true, "messages": [] }`.
+Metadata only, newest first. Optional `subject`, `since`, and `unread`
+filters narrow the list. Every message also carries `otp` and `urls`
+extracted by Today AI and validated locally: `otp` is the verification,
+login, or one time code exactly as written in the subject or snippet (4 to
+12 alphanumeric characters, hyphens allowed), or `null` when there is none;
+`urls` lists the URLs found in the snippet in order of appearance, or an
+empty array. If there are fewer emails than the limit, all of them are
+returned. When nothing matches the reply is
+`{ "ok": true, "messages": [] }`. The same `otp` and `urls` fields are
+returned by `POST /api/mail/list` when it lists messages. The `date`
+field is normalized to ISO 8601 when the source date parses with
+confidence (timezone aware input keeps its offset, a naive date and time
+becomes ISO local time with no offset); anything unrecognized is
+returned exactly as written, so date is not guaranteed to be ISO.
 
 ### POST /api/mail/get
 
@@ -154,10 +170,36 @@ them are returned. When nothing matches the reply is
 { "from": "name@gmail.com", "subject": "verify your account" }
 ```
 
-Answers `{ "ok": true, "message": { ... } }` with the full body of one email.
+Answers `{ "ok": true, "message": { ... } }` with the full body of one email:
+
+```json
+{
+  "ok": true,
+  "message": {
+    "id": "",
+    "from": "name@gmail.com",
+    "to": "you@gmail.com",
+    "cc": "",
+    "subject": "Verify your account",
+    "date": "",
+    "body_text": "Your code is 483920. Open https://example.com/verify?token=abc",
+    "attachments": [],
+    "truncated": false,
+    "otp": "483920",
+    "urls": ["https://example.com/verify?token=abc"]
+  }
+}
+```
+
+`otp` is extracted from the subject or body and is `null` when the email has
+no verification, login, or one time code. `urls` lists every URL in the body
+in order of appearance and is an empty array when there is none. Both fields
+are validated locally against the returned text, so a code or URL invented by
+the model is dropped instead of returned.
 `id` is optional and only exists for automation: copy it from an inbox reply.
 Locating an email needs at least one of `id`, `from` or `subject`. The full
-email is cached for `mail.detail_cache_seconds`.
+email is cached for `mail.detail_cache_seconds`; send `"fresh": true` to
+bypass that cache when the email carries a one time code.
 
 ## Models
 

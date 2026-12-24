@@ -265,6 +265,18 @@ curl -X POST http://127.0.0.1:8787/api/mail/inbox \
   -d '{"from":"sender@example.com","to":"you@gmail.com","limit":20}'
 ```
 
+Every listed or fetched email also carries extracted `otp` and `urls`
+fields, so a bot can read the verification code or link directly without
+parsing the body:
+
+```json
+{ "otp": "A7K9-2QX4", "urls": ["https://example.com/verify?token=abc"] }
+```
+
+`otp` is `null` and `urls` is an empty array when the email has neither.
+Codes may be numeric or alphanumeric. Both fields are validated locally
+against the subject, snippet, or body before they are returned.
+
 Read one full email by its id, or by its sender, recipient, subject, and date:
 
 ```bash
@@ -317,13 +329,13 @@ The chat answer is expected back as JSON in a fixed shape. If the first answer c
 Calling list with no sender or recipient asks Today AI which Gmail accounts it currently has linked, so the correct address can be used in later calls.
 
 ### Inbox Search
-Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, and the message id. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
+Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, the message id, and extracted `otp` and `urls` fields. Optional subject, since, and unread filters narrow the list. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
 
 ### Full Message Read
-A single email can be fetched either by its id from a previous list, or directly by its sender, recipient, subject, and date. The full body is returned.
+A single email can be fetched either by its id from a previous list, or directly by its sender, recipient, subject, and date. The full body is returned, together with the extracted `otp` code (or `null`) and `urls` list.
 
 ### Response Caching
-A list answer is cached for a configurable number of seconds, and a single message answer is cached separately for longer, so the same question asked twice in a short window does not need a second chat turn.
+A list answer is cached for a configurable number of seconds, and a single message answer is cached separately for longer, so the same question asked twice in a short window does not need a second chat turn. Send `"fresh": true` on a mail request to bypass the cache when polling for a one time code. Mail routes are rate limited per key identity (`server.mail_rate_limit_per_minute`, default 60, full and readonly counted separately, zero disables it), so a leaked key cannot spam Today prompts and burn the account quota.
 
 ### Model Selection
 The model used for every mail prompt can be read and changed through the API or the panel, and the chosen model is remembered across restarts.

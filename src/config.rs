@@ -25,6 +25,14 @@ pub struct ServerCfg {
     pub api_key: String,
     #[serde(default)]
     pub readonly_api_key: String,
+    /// Mail requests allowed per minute per key identity (full and
+    /// readonly counted separately). Zero disables the limit.
+    #[serde(default = "default_mail_rate_limit")]
+    pub mail_rate_limit_per_minute: u64,
+}
+
+fn default_mail_rate_limit() -> u64 {
+    60
 }
 
 impl Default for ServerCfg {
@@ -34,6 +42,7 @@ impl Default for ServerCfg {
             port: 8787,
             api_key: String::new(),
             readonly_api_key: String::new(),
+            mail_rate_limit_per_minute: default_mail_rate_limit(),
         }
     }
 }
