@@ -32,6 +32,10 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/api/login/verify", post(login_verify))
         .route("/api/logout", post(logout))
         .route("/api/mail/list", post(mail_list))
+        .route("/api/mail/direct/accounts", post(mail_direct_accounts))
+        .route("/api/mail/direct/connect", post(mail_direct_connect))
+        .route("/api/mail/direct/connect/status", post(mail_direct_connect_status))
+        .route("/api/mail/direct/disconnect", post(mail_direct_disconnect))
         .route("/api/mail/inbox", post(mail_inbox))
         .route("/api/mail/get", post(mail_get))
         .route("/api/logs", get(list_logs).delete(clear_logs))
@@ -141,6 +145,7 @@ fn readonly_allowed(method: &str, path: &str) -> bool {
         (method, path),
         ("GET", "/api/session")
             | ("POST", "/api/mail/list")
+            | ("POST", "/api/mail/direct/accounts")
             | ("POST", "/api/mail/inbox")
             | ("POST", "/api/mail/get")
             | ("GET", "/api/models")
@@ -427,6 +432,151 @@ async fn logout(State(state): State<AppState>) -> Response {
     state.logout();
     state.record("POST", "/api/logout", 200, 0, "session removed");
     Json(json!({ "ok": true })).into_response()
+}
+
+async fn mail_direct_accounts(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let _ = body;
+    match state.direct_accounts().await {
+        Ok(out) => {
+            let count = out
+                .get("gmail_accounts")
+                .and_then(Value::as_array)
+                .map(|items| items.len())
+                .unwrap_or(0);
+            state.record(
+                "POST",
+                "/api/mail/direct/accounts",
+                200,
+                started.elapsed().as_millis(),
+                &format!("the direct list returned {} gmail accounts", count),
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/accounts",
+                502,
+                started.elapsed().as_millis(),
+                &format!("the direct list failed: {}", err),
+            );
+            fail(err)
+        }
+    }
+}
+
+async fn mail_direct_connect(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let _ = body;
+    match state.direct_connect_start().await {
+        Ok(out) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/connect",
+                200,
+                started.elapsed().as_millis(),
+                "the connector oauth link is ready",
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/connect",
+                502,
+                started.elapsed().as_millis(),
+                &format!("the connector oauth start failed: {}", err),
+            );
+            fail(err)
+        }
+    }
+}
+
+async fn mail_direct_connect_status(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Response {
+    let started = Instant::now();
+    let state_value = body.get("state").and_then(Value::as_str).unwrap_or("");
+    if state_value.trim().is_empty() {
+        state.record(
+            "POST",
+            "/api/mail/direct/connect/status",
+            400,
+            started.elapsed().as_millis(),
+            "the connect status request misses the state field",
+        );
+        return fail(AppError::json(String::from(
+            "the connect status request needs a state field",
+        )));
+    }
+    match state.direct_connect_status(state_value).await {
+        Ok(out) => {
+            let status = out.get("status").and_then(Value::as_str).unwrap_or("");
+            state.record(
+                "POST",
+                "/api/mail/direct/connect/status",
+                200,
+                started.elapsed().as_millis(),
+                &format!("the connector oauth status is {}", status),
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/connect/status",
+                502,
+                started.elapsed().as_millis(),
+                &format!("the connector oauth status failed: {}", err),
+            );
+            fail(err)
+        }
+    }
+}
+
+async fn mail_direct_disconnect(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let connection_id = body
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if connection_id.trim().is_empty() {
+        state.record(
+            "POST",
+            "/api/mail/direct/disconnect",
+            400,
+            started.elapsed().as_millis(),
+            "the disconnect request misses the connectionId field",
+        );
+        return fail(AppError::json(String::from(
+            "the disconnect request needs a connectionId field",
+        )));
+    }
+    match state.direct_disconnect(&connection_id).await {
+        Ok(out) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/disconnect",
+                200,
+                started.elapsed().as_millis(),
+                "the gmail connection was removed",
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/mail/direct/disconnect",
+                502,
+                started.elapsed().as_millis(),
+                &format!("the gmail disconnect failed: {}", err),
+            );
+            fail(err)
+        }
+    }
 }
 
 async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
