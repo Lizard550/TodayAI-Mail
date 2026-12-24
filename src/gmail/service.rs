@@ -5,9 +5,9 @@ use serde_json::{json, Value};
 
 use crate::config::Config;
 use crate::gmail::cache::Cache;
-use crate::gmail::parse::{parse_accounts, parse_get, parse_list, MailFull, MailMeta};
+use crate::gmail::parse::{parse_get, parse_list, MailFull, MailMeta};
 use crate::gmail::prompt::{
-    accounts_prompt, get_prompt, inbox_prompt, repair_prompt, GetQuery, ListQuery,
+    get_prompt, inbox_prompt, repair_prompt, GetQuery, ListQuery,
 };
 use crate::support::error::{AppError, AppResult};
 use crate::today::client::{stable_key, Account, Client};
@@ -26,6 +26,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub async fn direct_accounts(&self) -> AppResult<Value> {
+        self.direct_accounts_json().await
+    }
+
     pub fn build(cfg: Config, client: Client) -> AppState {
         let stored = load_session(&cfg.server.api_key);
         let account = stored
@@ -114,11 +118,133 @@ impl AppState {
         }
     }
 
-    pub async fn list_json(&self, body: Value) -> AppResult<Value> {
+    fn connector_data(value: &Value) -> Value {
+        value.get("data").cloned().unwrap_or(value.clone())
+    }
+
+    pub async fn direct_connect_start(&self) -> AppResult<Value> {
         let account = self.current()?;
+        let (status, value) = self.client.oauth_start(&account).await?;
+        if status >= 400 {
+            return Err(AppError::upstream(format!(
+                "the Today connector oauth answered status {}",
+                status
+            )));
+        }
+        let data = Self::connector_data(&value);
+        Ok(json!({
+            "ok": true,
+            "authorization_url": data.get("authorizationUrl").and_then(Value::as_str).unwrap_or(""),
+            "state": data.get("state").and_then(Value::as_str).unwrap_or(""),
+            "expires_in_seconds": 1800,
+        }))
+    }
+
+    pub async fn direct_connect_status(&self, state: &str) -> AppResult<Value> {
+        let account = self.current()?;
+        let (status, value) = self.client.oauth_status(&account, state).await?;
+        if status >= 400 {
+            return Err(AppError::upstream(format!(
+                "the Today connector oauth status answered {} with {}",
+                status,
+                value.get("_raw")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&value.to_string())
+            )));
+        }
+        let data = Self::connector_data(&value);
+        let connection = data.get("connection").cloned().unwrap_or(Value::Null);
+        let error = data.get("error").cloned().unwrap_or(Value::Null);
+        let done = !matches!(
+            data.get("status").and_then(Value::as_str).unwrap_or("pending"),
+            "pending" | "processing" | "in_progress" | "waiting" | ""
+        );
+        Ok(json!({
+            "ok": true,
+            "status": data.get("status").and_then(Value::as_str).unwrap_or("pending"),
+            "done": done,
+            "email": connection
+                .get("providerAccountLabel")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            "error_code": error.get("code").and_then(Value::as_str).unwrap_or(""),
+            "error_message": error.get("message").and_then(Value::as_str).unwrap_or(""),
+        }))
+    }
+
+    pub async fn direct_disconnect(&self, connection_id: &str) -> AppResult<Value> {
+        let account = self.current()?;
+        let (status, value) = self
+            .client
+            .gmail_disconnect(&account, connection_id)
+            .await?;
+        if status >= 400 {
+            return Err(AppError::upstream(format!(
+                "the Today connector disconnect answered status {}",
+                status
+            )));
+        }
+        let _ = value;
+        Ok(json!({ "ok": true }))
+    }
+
+    pub async fn direct_accounts_json(&self) -> AppResult<Value> {
+        let account = self.current()?;
+        let (status, value) = self.client.connector_accounts(&account).await?;
+        if status >= 400 {
+            return Err(AppError::upstream(format!(
+                "the Today connector api answered status {}",
+                status
+            )));
+        }
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        let mut emails: Vec<String> = Vec::new();
+        let mut connections: Vec<Value> = Vec::new();
+        if let Some(items) = data.get("items").and_then(Value::as_array) {
+            for item in items {
+                let label = item
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if !label.is_empty() {
+                    emails.push(label.clone());
+                }
+                connections.push(json!({
+                    "email": label,
+                    "connectionId": item.get("connectionId").and_then(Value::as_str).unwrap_or(""),
+                    "provider": item.get("provider").and_then(Value::as_str).unwrap_or(""),
+                    "status": item.get("status").and_then(Value::as_str).unwrap_or(""),
+                    "connectedAt": item.get("connectedAt").and_then(Value::as_str).unwrap_or(""),
+                }));
+            }
+        }
+        let limits = json!({
+            "max_google_accounts": data
+                .pointer("/limits/maxGoogleAccounts")
+                .cloned()
+                .unwrap_or(Value::Null),
+            "current_google_accounts": data
+                .pointer("/limits/currentGoogleAccounts")
+                .cloned()
+                .unwrap_or(Value::Null),
+        });
+        Ok(json!({
+            "ok": true,
+            "gmail_accounts": emails,
+            "limits": limits,
+            "connections": connections,
+        }))
+    }
+
+    pub async fn list_json(&self, body: Value) -> AppResult<Value> {
         let raw: ListQuery = serde_json::from_value(body)
             .map_err(|err| AppError::json(format!("the list request is not valid: {}", err)))?;
         let query = raw.normalized();
+        if query.from.is_none() && query.to.is_none() {
+            return self.direct_accounts_json().await;
+        }
+        let account = self.current()?;
         let key = format!("list:{}", query.cache_key());
         if query.fresh != Some(true) {
             if let Some(hit) = self.cache.lock().unwrap().get(&key) {
@@ -128,17 +254,6 @@ impl AppState {
         self.client
             .ensure_selected(&account, &self.current_model())
             .await?;
-        if query.from.is_none() && query.to.is_none() {
-            let prompt = accounts_prompt();
-            let first = self.client.ask(&account, &prompt).await?;
-            let accounts = parse_accounts(&first)?;
-            let out = json!({ "ok": true, "gmail_accounts": accounts });
-            self.cache
-                .lock()
-                .unwrap()
-                .put(key, out.clone(), self.cfg.mail.list_cache_seconds);
-            return Ok(out);
-        }
         let prompt = inbox_prompt(&query);
         let first = self.client.ask(&account, &prompt).await?;
         let parsed = parse_list(&first);
