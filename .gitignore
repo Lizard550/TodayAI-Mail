@@ -1,0 +1,6 @@
+/target
+database/
+*.log
+*.zip
+bin/
+login-state.json
