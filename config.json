@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "sleep_seconds": 3600
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8787
+  },
+  "mail": {
+    "default_limit": 10,
+    "list_cache_seconds": 30,
+    "detail_cache_seconds": 300
+  }
+}
