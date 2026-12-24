@@ -55,6 +55,8 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/assets/js/components.js", get(crate::web::js_components))
         .route("/assets/js/main.js", get(crate::web::js_main))
         .route("/healthz", get(healthz))
+        .route("/openapi.yaml", get(crate::web::openapi_yaml))
+        .route("/docs", get(crate::web::docs))
         .merge(api)
         .with_state(state.clone());
     let addr: SocketAddr = format!("{}:{}", host, port)

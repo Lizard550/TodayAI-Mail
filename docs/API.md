@@ -5,6 +5,21 @@ same port, so one process holds the UI, the api and the request log.
 
 Base url in the examples: `http://127.0.0.1:8787`
 
+## OpenAPI
+
+The machine readable spec lives in `openapi.yaml` at the repo root and is
+served by the running server, so AI agents and other tools can import it
+directly:
+
+- `GET /openapi.yaml` the OpenAPI 3.0 document
+- `GET /docs` interactive Swagger UI page rendering that spec
+
+Both are public like `/healthz`: they only describe the endpoints and carry
+no account data or secrets, and the spec is already public in this repo.
+Every `/api/*` route still requires the `X-API-Key` header. On the docs
+page, use the Authorize button to enter the key; it is sent only to this
+server and is not stored in the browser.
+
 ## Authentication
 
 Set `server.api_key` in config.json to a password only you know. Every
@@ -50,7 +65,8 @@ Every route answers with:
 
 ### GET /api/session
 
-Same shape as `/healthz`. `tunnel` is `null` or:
+Answers `{ "ok": true, "connected": true, "email": "name@gmail.com", "tunnel": null }`.
+`tunnel` is `null` or:
 
 ```json
 { "pid": 4821, "port": 8787, "url": "https://words-and-words.trycloudflare.com" }
@@ -62,28 +78,28 @@ Same shape as `/healthz`. `tunnel` is `null` or:
 { "email": "name@gmail.com" }
 ```
 
-Answers `{ "ok": true, "sent": true, "email": "name@gmail.com" }`. Today sends
-the code by email.
+Answers `{ "ok": true }`. Today sends the code by email. Limited to 5 code
+sends per email per minute, then `429`.
 
 ### POST /api/login/verify
 
 ```json
-{ "email": "name@gmail.com", "otp": "123456" }
+{ "email": "name@gmail.com", "code": "123456" }
 ```
 
-Answers `{ "ok": true, "saved": true, "email": "name@gmail.com" }`. The session
-is written to `database/login-state.json` with owner only permission and
-survives a restart.
+Answers `{ "ok": true, "email": "name@gmail.com" }`. The session is written
+to `database/login-state.json` with owner only permission and survives a
+restart. Limited to 10 verify attempts per email per minute, then `429`.
 
 ### POST /api/logout
 
-Answers `{ "ok": true, "removed": true }`. The saved session is deleted.
+Answers `{ "ok": true }`. The saved session is deleted.
 
 ## Mail
 
 ### POST /api/mail/list
 
-Empty body, or `{}`: list every Gmail account connected to the Today account.
+An empty object body `{}` lists every Gmail account connected to the Today account. Giving `from` or `to` lists messages instead, like the inbox route.
 
 ```json
 { "ok": true, "gmail_accounts": ["you@gmail.com", "other@gmail.com"] }
@@ -179,21 +195,23 @@ A model the plan does not offer is refused:
 }
 ```
 
-Newest last. The memory view keeps the last 500 calls and every call is also
+Newest first. The memory view keeps the last 500 calls and every call is also
 appended to `database/requests.jsonl`.
 
 ### DELETE /api/logs
 
-Clears the in memory view. Answers `{ "ok": true, "cleared": true }`.
+Clears the in memory view. Answers `{ "ok": true }`.
 
 ## Settings
 
 ### GET /api/settings
 
-The live config.json plus the crate version:
+The live config.json plus the crate version and connection state.
+`server.api_key` is always redacted to an empty string; `api_key_set` says
+whether a key is configured:
 
 ```json
-{ "ok": true, "version": "1.0.0", "config": { "settings": {}, "server": {}, "mail": {} } }
+{ "ok": true, "version": "1.0.0", "connected": true, "email": "name@gmail.com", "api_key_set": true, "config": { "settings": {}, "server": {}, "today": {}, "mail": {} }, "tunnel": null }
 ```
 
 ## How a mail request runs

@@ -12,6 +12,8 @@ const API_JS: &str = include_str!("../assets/web/js/api.js");
 const STORE_JS: &str = include_str!("../assets/web/js/store.js");
 const COMPONENTS_JS: &str = include_str!("../assets/web/js/components.js");
 const MAIN_JS: &str = include_str!("../assets/web/js/main.js");
+const DOCS_HTML: &str = include_str!("../assets/web/docs.html");
+const OPENAPI_YAML: &str = include_str!("../openapi.yaml");
 
 pub async fn index() -> Response {
     ([(
@@ -128,4 +130,56 @@ pub async fn js_main() -> Response {
         MAIN_JS,
     )
         .into_response()
+}
+
+pub async fn docs() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        DOCS_HTML,
+    )
+        .into_response()
+}
+
+pub async fn openapi_yaml() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/yaml; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        OPENAPI_YAML,
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_openapi_spec_covers_every_api_route() {
+        assert!(OPENAPI_YAML.contains("openapi: 3.0.3"));
+        for path in [
+            "/healthz:",
+            "/openapi.yaml:",
+            "/docs:",
+            "/api/session:",
+            "/api/login/otp:",
+            "/api/login/verify:",
+            "/api/logout:",
+            "/api/mail/list:",
+            "/api/mail/inbox:",
+            "/api/mail/get:",
+            "/api/logs:",
+            "/api/settings:",
+            "/api/models:",
+            "/api/model:",
+        ] {
+            assert!(OPENAPI_YAML.contains(path), "spec misses {}", path);
+        }
+        assert!(OPENAPI_YAML.contains("name: X-API-Key"));
+        assert!(DOCS_HTML.contains("/openapi.yaml"));
+    }
 }
