@@ -1,0 +1,14 @@
+target/
+database/
+bin/
+.git/
+.github/
+*.log
+*.md
+*.txt
+Makefile
+run.sh
+run.bat
+docker-compose.yml
+Dockerfile
+.dockerignore
