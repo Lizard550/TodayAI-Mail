@@ -20,15 +20,29 @@ The panel does not assume:
 
 | secret | where it lives | who can read it |
 | --- | --- | --- |
-| Today session cookie | `database/login-state.json` | the panel process, the operator |
+| Today session cookie | `database/login-state.json`, encrypted at rest | the panel process, the operator |
+| local session key | `database/session.key`, only when no api key is set | the panel process, the operator |
+| api keys | `config.json` (`server.api_key`, `server.readonly_api_key`) | the panel process, the operator |
 | bearer token | memory only, per session | the panel process |
 | proxy url | `proxy.txt` | the panel process, the operator |
 
-`login-state.json` is written with owner only permission on unix. Treat it like
-a password file.
+`login-state.json` is written with owner only permission on unix and the
+session inside it is encrypted with ChaCha20-Poly1305 under a key derived
+with HKDF-SHA256 from `server.api_key`, with a random salt and nonce per
+save. A plaintext session file from an older version is read once and
+rewritten encrypted automatically, so upgrading never logs you out. When
+`server.api_key` is empty (loopback mode) a random local key is generated
+into `database/session.key` with owner only permission and used instead;
+that protects the session file copied on its own, but anyone who can read
+both files can decrypt, so setting an api key is the stronger mode. When
+an api key is set later, the session is re-encrypted under it on next
+load. Changing `server.api_key` to a different value makes the saved
+session unreadable and you log in again with a fresh code. Treat
+`config.json` like a password file, since the api key now also unlocks
+the saved session.
 
 ```bash
-chmod 600 database/login-state.json proxy.txt config.json
+chmod 600 database/login-state.json database/session.key database/audit.jsonl proxy.txt config.json
 chmod 700 .
 ```
 
@@ -40,14 +54,15 @@ chmod 700 .
 - the request log stores method, path, status and timing, not the body and not the prompt
 - `requests.jsonl` is created by the process itself, with the process umask
 - the default bind is `127.0.0.1`; with an empty `server.api_key` the server refuses a non loopback bind and the tunnel refuses to start, and with an api key set every `/api/*` route requires the `X-API-Key` header
+- an optional `server.readonly_api_key` reaches only the read routes (session, mail list, inbox and get, models, redacted settings) and gets `403` on login, logout, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
+- every `/api/*` call is appended to `database/audit.jsonl` with time, client ip, method, path, which key identity was used (full, readonly or rejected) and the response status; key values, bodies, email content and login codes are never recorded, the file rotates at 1 MiB keeping one previous generation, and `GET /api/audit` (full key only) reads it back
 - transport to the upstream is TLS, no openssl dependency
 - the container runs a single static binary with no shell tooling in the layer
 
 ## What the panel does not do
 
-- the api key is a single shared password in config.json, sent as the `X-API-Key` header; there is no per user account or key rotation
-- no encryption at rest for `login-state.json`
-- no audit trail, the log records api calls only
+- the api keys are shared passwords in config.json, sent as the `X-API-Key` header; there is no per user account, and rotating `server.api_key` means logging in again because the saved session is encrypted under it
+- the audit trail records the direct client ip; behind the tunnel that is loopback, with the first `X-Forwarded-For` value kept alongside when a proxy sends one, and that header can be spoofed by a direct caller
 - no csrf token; with an api key set the custom `X-API-Key` header cannot be attached by a cross origin form, and with an empty key the server is loopback only
 - rate limiting covers the login routes only (5 code sends and 10 verify tries per email per minute), not the mail routes
 

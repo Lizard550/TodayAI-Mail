@@ -23,6 +23,8 @@ pub struct ServerCfg {
     pub port: u16,
     #[serde(default)]
     pub api_key: String,
+    #[serde(default)]
+    pub readonly_api_key: String,
 }
 
 impl Default for ServerCfg {
@@ -31,6 +33,7 @@ impl Default for ServerCfg {
             host: String::from("127.0.0.1"),
             port: 8787,
             api_key: String::new(),
+            readonly_api_key: String::new(),
         }
     }
 }

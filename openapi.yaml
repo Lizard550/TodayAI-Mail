@@ -5,7 +5,10 @@ info:
   description: |
     Local API that reads Gmail through a connected Today AI account.
     Every /api route requires the password from server.api_key in
-    config.json, sent in the X-API-Key header. When api_key is empty the
+    config.json, sent in the X-API-Key header. An optional
+    server.readonly_api_key may be sent instead; it only reaches the
+    read routes (session, mail list, inbox and get, models, settings)
+    and gets 403 everywhere else. When api_key is empty the
     server only binds a loopback host and the tunnel refuses to start.
     Mail routes also need a Today AI session connected through the login
     routes or the web panel.
@@ -20,6 +23,7 @@ tags:
   - name: Mail
   - name: Models
   - name: Logs
+  - name: Audit
   - name: Settings
   - name: Docs
 paths:
@@ -111,6 +115,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -158,6 +164,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
         '502':
@@ -175,6 +183,8 @@ paths:
                 $ref: '#/components/schemas/Ok'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/mail/list:
     post:
       tags: [Mail]
@@ -387,6 +397,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '502':
           $ref: '#/components/responses/UpstreamError'
   /api/logs:
@@ -422,6 +434,8 @@ paths:
                       $ref: '#/components/schemas/LogEntry'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     delete:
       tags: [Logs]
       summary: Clear the request log
@@ -434,13 +448,56 @@ paths:
                 $ref: '#/components/schemas/Ok'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/audit:
+    get:
+      tags: [Audit]
+      summary: Recent api access audit entries
+      description: |
+        Newest first. Every /api call is recorded with time, client ip,
+        method, path, which key identity was used (full, readonly or
+        rejected) and the response status. Key values, request bodies,
+        email content and login codes are never recorded. Full key only;
+        the readonly key gets 403 here.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: How many entries to return, clamped between 1 and 500
+          schema:
+            type: integer
+            default: 200
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: Audit entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, audit]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  audit:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/settings:
     get:
       tags: [Settings]
       summary: Live config and connection state
       description: |
-        The config is returned with server.api_key redacted to an empty
-        string; api_key_set says whether a key is configured.
+        The config is returned with server.api_key and
+        server.readonly_api_key redacted to empty strings; api_key_set
+        and readonly_api_key_set say whether each key is configured.
       responses:
         '200':
           description: Settings view
@@ -457,8 +514,10 @@ components:
       in: header
       name: X-API-Key
       description: |
-        The password set in server.api_key in config.json. Required on
-        every /api route when api_key is not empty.
+        The password set in server.api_key in config.json, required on
+        every /api route when api_key is not empty. The optional
+        server.readonly_api_key may be sent instead and only reaches
+        the read routes, with 403 on every other route.
   responses:
     BadRequest:
       description: The body is not parseable or misses a required field
@@ -474,6 +533,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: |
+        The readonly api key was used on a route it cannot reach, such
+        as login, logout, model changes, logs or the audit trail
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+            example:
+              ok: false
+              error: forbidden
+              detail: the readonly api key cannot use this endpoint
     RateLimited:
       description: |
         Login code or verify attempts for one email exceeded the per
@@ -510,7 +581,7 @@ components:
         error:
           type: string
           description: |
-            Machine readable label, one of auth_error, config_error,
+            Machine readable label, one of auth_error, forbidden, config_error,
             json_error, not_found, rate_limited, today_error,
             http_error or io_error
           example: auth_error
@@ -665,6 +736,35 @@ components:
           description: How long the call took in milliseconds
         note:
           type: string
+    AuditEntry:
+      type: object
+      required: [time, ip, forwarded_for, method, path, key, status]
+      properties:
+        time:
+          type: string
+          description: Local time in RFC 3339 format
+          example: 2026-12-24T15:40:00+07:00
+        ip:
+          type: string
+          description: Client ip of the direct connection
+          example: 127.0.0.1
+        forwarded_for:
+          type: string
+          nullable: true
+          description: First X-Forwarded-For value when a proxy or tunnel sent one
+        method:
+          type: string
+          example: GET
+        path:
+          type: string
+          example: /api/session
+        key:
+          type: string
+          description: Which key identity was used, never the key value
+          enum: [full, readonly, rejected]
+        status:
+          type: integer
+          example: 200
     Config:
       type: object
       required: [settings, server, today, mail]
@@ -678,7 +778,7 @@ components:
               format: int64
         server:
           type: object
-          required: [host, port, api_key]
+          required: [host, port, api_key, readonly_api_key]
           properties:
             host:
               type: string
@@ -687,6 +787,10 @@ components:
               type: integer
               example: 8787
             api_key:
+              type: string
+              description: Always redacted to an empty string in this response
+              example: ''
+            readonly_api_key:
               type: string
               description: Always redacted to an empty string in this response
               example: ''
@@ -723,7 +827,7 @@ components:
               format: int64
     Settings:
       type: object
-      required: [ok, version, connected, email, api_key_set, config, tunnel]
+      required: [ok, version, connected, email, api_key_set, readonly_api_key_set, config, tunnel]
       properties:
         ok:
           type: boolean
@@ -739,6 +843,9 @@ components:
         api_key_set:
           type: boolean
           description: Whether server.api_key is configured
+        readonly_api_key_set:
+          type: boolean
+          description: Whether server.readonly_api_key is configured
         config:
           $ref: '#/components/schemas/Config'
         tunnel:

@@ -27,7 +27,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn build(cfg: Config, client: Client) -> AppState {
-        let stored = load_session();
+        let stored = load_session(&cfg.server.api_key);
         let account = stored
             .as_ref()
             .map(|item| Arc::new(Account::from_session(item)));

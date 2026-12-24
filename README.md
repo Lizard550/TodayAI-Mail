@@ -116,7 +116,8 @@ The bot reads `config.json` on startup.
   "server": {
     "host": "127.0.0.1",
     "port": 8787,
-    "api_key": ""
+    "api_key": "",
+    "readonly_api_key": ""
   },
   "mail": {
     "list_cache_seconds": 30,
@@ -129,7 +130,8 @@ The bot reads `config.json` on startup.
 |---|---|---|
 | `server.host` | `127.0.0.1` | Keep this value to keep the panel local, change only if the panel should bind to all interfaces |
 | `server.port` | `8787` | Port the panel listens on |
-| `server.api_key` | empty | Password required in the `X-API-Key` header on every `/api/*` request; required before a non loopback bind or the tunnel |
+| `server.api_key` | empty | Password required in the `X-API-Key` header on every `/api/*` request; required before a non loopback bind or the tunnel, and the saved session is encrypted under it |
+| `server.readonly_api_key` | empty | Optional second password for the same header that only reaches the read routes (session, mail, models, settings) and gets `403` elsewhere; hand this one to bots that only read mail |
 | `mail.list_cache_seconds` | `30` | How long a list or inbox answer is cached before asking Today AI again |
 | `mail.detail_cache_seconds` | `300` | How long a single full email answer is cached |
 | `settings.sleep_seconds` | `3600` | Reserved pacing value, not used by the run loop directly |
@@ -294,7 +296,7 @@ through its Authorize button and sends only to this server.
 
 ## Web Panel
 
-Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to a password only you know: every `/api/*` request then needs it in an `X-API-Key` header, and the panel asks for it once and remembers it in the browser. With an empty api key the server only binds `127.0.0.1` and the tunnel will not start.
+Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to a password only you know: every `/api/*` request then needs it in an `X-API-Key` header, and the panel asks for it once and remembers it in the browser. With an empty api key the server only binds `127.0.0.1` and the tunnel will not start. An optional `server.readonly_api_key` reaches only the read routes and gets `403` on login, logout, model changes, logs and the audit trail. Every `/api/*` call is recorded in `database/audit.jsonl` with time, client ip, method, path, which key identity was used and the status, never the key value or any mail content; read it back with `GET /api/audit` using the full key.
 
 The panel lets you connect or disconnect the Today AI account, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
 
@@ -303,7 +305,7 @@ The panel lets you connect or disconnect the Today AI account, browse and search
 ## Features
 
 ### Today AI Login
-One Today AI account is connected using an email one time code. The session cookie, the account id, and the connected email are saved locally and reused on every later run until a new login replaces it.
+One Today AI account is connected using an email one time code. The session cookie, the account id, and the connected email are saved locally, encrypted at rest under a key derived from `server.api_key` (or a generated `database/session.key` when no api key is set), and reused on every later run until a new login replaces it. A plaintext session file from an older version is migrated to the encrypted form automatically.
 
 ### Gmail Access Through Today AI
 The bot never talks to Google or to any Gmail API directly. Every mail request is turned into a plain language instruction, sent to the connected Today AI account as a fresh chat turn, and the account's own Gmail integration on the Today side supplies the actual data.
