@@ -109,7 +109,7 @@ pub async fn ensure_bin() -> AppResult<()> {
 }
 
 pub async fn start(port: u16) -> AppResult<String> {
-    if let Some(state) = read_state() {
+    if let Some(state) = status() {
         return Ok(state.url);
     }
     let bin = crate::support::consts::CLOUDFLARED_BIN;
@@ -165,7 +165,27 @@ pub fn stop() -> AppResult<()> {
 }
 
 pub fn status() -> Option<TunnelState> {
-    read_state()
+    let state = read_state()?;
+    if !process_alive(state.pid) {
+        clear_state();
+        return None;
+    }
+    Some(state)
+}
+
+fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        std::path::Path::new(&format!("/proc/{}", pid)).exists()
+    }
+    #[cfg(not(unix))]
+    {
+        Command::new("tasklist")
+            .args(["/fi", &format!("pid eq {}", pid)])
+            .output()
+            .map(|result| !String::from_utf8_lossy(&result.stdout).contains("INFO:"))
+            .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
