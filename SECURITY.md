@@ -48,8 +48,8 @@ chmod 700 .
 - the api key is a single shared password in config.json, sent as the `X-API-Key` header; there is no per user account or key rotation
 - no encryption at rest for `login-state.json`
 - no audit trail, the log records api calls only
-- no csrf token, the panel relies on the same origin
-- no rate limit on the routes
+- no csrf token; with an api key set the custom `X-API-Key` header cannot be attached by a cross origin form, and with an empty key the server is loopback only
+- rate limiting covers the login routes only (5 code sends and 10 verify tries per email per minute), not the mail routes
 
 ## Deploying it
 

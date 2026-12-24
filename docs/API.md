@@ -35,6 +35,7 @@ Every route answers with:
 | --- | --- |
 | 400 | the body is not parseable or misses a required field |
 | 401 | the `X-API-Key` header is missing or wrong |
+| 429 | login code or verify attempts for one email exceeded the per minute limit (5 code sends, 10 verify tries) |
 | 502 | the Today upstream failed, refused or timed out |
 
 ## Health
@@ -42,7 +43,7 @@ Every route answers with:
 ### GET /healthz
 
 ```json
-{ "ok": true, "connected": true, "email": "you@gmail.com", "tunnel": null }
+{ "ok": true, "connected": true, "auth_required": true, "version": "0.1.0" }
 ```
 
 ## Session

@@ -95,21 +95,16 @@ impl AppState {
     }
 
     fn save_index(&self) {
-        let guard = self.index.lock().unwrap();
-        let mut keys: Vec<String> = guard.keys().cloned().collect();
-        keys.sort();
-        if keys.len() > 400 {
-            let keep: Vec<String> = keys[keys.len() - 400..].to_vec();
-            let mut trimmed = HashMap::new();
-            for key in keep {
-                if let Some(value) = guard.get(&key) {
-                    trimmed.insert(key, value.clone());
-                }
-            }
-            drop(guard);
-            *self.index.lock().unwrap() = trimmed;
+        let mut guard = self.index.lock().unwrap();
+        if guard.len() > 400 {
+            let mut keys: Vec<String> = guard.keys().cloned().collect();
+            keys.sort();
+            let keep: std::collections::HashSet<String> = keys[keys.len() - 400..]
+                .iter()
+                .cloned()
+                .collect();
+            guard.retain(|key, _| keep.contains(key));
         }
-        let guard = self.index.lock().unwrap();
         if let Ok(text) = serde_json::to_string_pretty(&*guard) {
             let path = std::path::Path::new(crate::support::consts::INDEX_FILE);
             if let Some(parent) = path.parent() {

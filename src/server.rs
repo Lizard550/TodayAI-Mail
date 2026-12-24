@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
@@ -114,6 +115,37 @@ async fn require_api_key(
     }
 }
 
+/// Sliding window limit for the login routes, keyed by route and email so
+/// one address cannot be flooded with codes or guesses. Runs after the api
+/// key check, so unauthenticated traffic never reaches it.
+fn login_rate_limited(route: &str, email: &str, max: usize) -> bool {
+    static HITS: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+    let hits = HITS.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    let key = format!("{}:{}", route, email.to_lowercase());
+    let mut map = match hits.lock() {
+        Ok(map) => map,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let entry = map.entry(key).or_default();
+    entry.retain(|at| now.duration_since(*at) < window);
+    if entry.len() >= max {
+        return true;
+    }
+    entry.push(now);
+    false
+}
+
+fn too_many_requests() -> Response {
+    let body = json!({
+        "ok": false,
+        "error": "rate_limited",
+        "detail": "too many login attempts for this email, wait a minute and try again"
+    });
+    (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()
+}
+
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     crate::support::log::farewell();
@@ -159,6 +191,10 @@ async fn login_otp(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         .unwrap_or("")
         .trim()
         .to_string();
+    if login_rate_limited("otp", &email, 5) {
+        state.record("POST", "/api/login/otp", 429, 0, "login code rate limited");
+        return too_many_requests();
+    }
     let result = auth::send_otp(&state.cfg, &email).await;
     match result {
         Ok(()) => {
@@ -198,6 +234,16 @@ async fn login_verify(State(state): State<AppState>, Json(body): Json<Value>) ->
         .unwrap_or("")
         .trim()
         .to_string();
+    if login_rate_limited("verify", &email, 10) {
+        state.record(
+            "POST",
+            "/api/login/verify",
+            429,
+            0,
+            "session verify rate limited",
+        );
+        return too_many_requests();
+    }
     let outcome = verify_and_store(&state, &email, &code).await;
     match outcome {
         Ok(session) => {
@@ -250,7 +296,7 @@ async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     match state.list_json(body).await {
         Ok(out) => {
             let count = out
-                .get("messages")
+                .get("gmail_accounts")
                 .and_then(Value::as_array)
                 .map(|items| items.len())
                 .unwrap_or(0);
@@ -259,7 +305,7 @@ async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Re
                 "/api/mail/list",
                 200,
                 started.elapsed().as_millis(),
-                &format!("list returned {} messages", count),
+                &format!("the list returned {} gmail accounts", count),
             );
             Json(out).into_response()
         }
@@ -436,5 +482,21 @@ async fn set_model(State(state): State<AppState>, Json(body): Json<Value>) -> Re
             );
             fail(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_rate_limit_trips_after_max_hits() {
+        let email = "ratelimit-test@example.com";
+        for _ in 0..3 {
+            assert!(!login_rate_limited("test-route", email, 3));
+        }
+        assert!(login_rate_limited("test-route", email, 3));
+        // A different email has its own window.
+        assert!(!login_rate_limited("test-route", "other@example.com", 3));
     }
 }
