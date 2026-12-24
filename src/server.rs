@@ -194,7 +194,7 @@ async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     match state.list_json(body).await {
         Ok(out) => {
             let count = out
-                .get("messages")
+                .get("gmail_accounts")
                 .and_then(Value::as_array)
                 .map(|items| items.len())
                 .unwrap_or(0);
@@ -203,7 +203,7 @@ async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Re
                 "/api/mail/list",
                 200,
                 started.elapsed().as_millis(),
-                &format!("list returned {} messages", count),
+                &format!("the list returned {} gmail accounts", count),
             );
             Json(out).into_response()
         }
