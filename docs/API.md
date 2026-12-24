@@ -7,9 +7,21 @@ Base url in the examples: `http://127.0.0.1:8787`
 
 ## Authentication
 
-There is no api key. The panel and the api trust the host: the default
-`server.host` in config.json is `127.0.0.1`, which keeps everything local. When
-a tunnel is live, the link is public, so keep it private.
+Set `server.api_key` in config.json to a password only you know. Every
+`/api/*` route then requires that password in an `X-API-Key` header, and a
+missing or wrong header answers `401` with the error shape below. The web
+panel asks for the key once and keeps it in the browser local storage.
+
+```bash
+curl http://127.0.0.1:8787/api/session -H 'X-API-Key: your-password'
+```
+
+With an empty `api_key` the server only binds a loopback host
+(`127.0.0.1` or `localhost`) and refuses to start on any other
+`server.host`, and the Cloudflare tunnel refuses to start at all. That is
+deliberate: a tunnel link is public, so without an api key anyone holding
+the link could read the connected Gmail. `/healthz` stays public but never
+returns the connected email.
 
 ## Errors
 
@@ -22,6 +34,8 @@ Every route answers with:
 | status | when |
 | --- | --- |
 | 400 | the body is not parseable or misses a required field |
+| 401 | the `X-API-Key` header is missing or wrong |
+| 429 | login code or verify attempts for one email exceeded the per minute limit (5 code sends, 10 verify tries) |
 | 502 | the Today upstream failed, refused or timed out |
 
 ## Health
@@ -29,7 +43,7 @@ Every route answers with:
 ### GET /healthz
 
 ```json
-{ "ok": true, "connected": true, "email": "you@gmail.com", "tunnel": null }
+{ "ok": true, "connected": true, "auth_required": true, "version": "0.1.0" }
 ```
 
 ## Session

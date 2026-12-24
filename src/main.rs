@@ -140,7 +140,13 @@ async fn run() -> AppResult<()> {
         }
         Commands::Tunnel { action } => match action {
             TunnelAction::Start { port } => {
-                let configured = Config::load().map(|cfg| cfg.server.port).unwrap_or(8787);
+                let loaded = Config::load()?;
+                if loaded.server.api_key.trim().is_empty() {
+                    return Err(AppError::config(String::from(
+                        "the tunnel would publish the panel and api to anyone with the link; set server.api_key in config.json first",
+                    )));
+                }
+                let configured = loaded.server.port;
                 let target = port.unwrap_or(configured);
                 if let Some(state) = cloudflared::status() {
                     ly(&format!("A tunnel is already live for port {}", state.port));

@@ -28,8 +28,21 @@ pub fn save_session(session: &StoredSession) -> AppResult<()> {
     }
     let text = serde_json::to_string_pretty(session)
         .map_err(|err| AppError::json(format!("the session could not be encoded: {}", err)))?;
-    std::fs::write(path, text)
-        .map_err(|err| AppError::io(format!("the session could not be saved: {}", err)))?;
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(path)
+            .map_err(|err| AppError::io(format!("the session could not be saved: {}", err)))?;
+        file.write_all(text.as_bytes())
+            .map_err(|err| AppError::io(format!("the session could not be saved: {}", err)))?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

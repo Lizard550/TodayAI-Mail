@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -18,6 +20,28 @@ use crate::today::session::{save_session, StoredSession};
 pub async fn serve(state: AppState) -> AppResult<()> {
     let host = state.cfg.server.host.clone();
     let port = state.cfg.server.port;
+    if state.cfg.server.api_key.trim().is_empty() && !is_loopback_host(&host) {
+        return Err(AppError::config(format!(
+            "server.host is {} but server.api_key is empty in config.json; set an api_key before binding a non loopback host",
+            host
+        )));
+    }
+    let api = Router::new()
+        .route("/api/session", get(session_status))
+        .route("/api/login/otp", post(login_otp))
+        .route("/api/login/verify", post(login_verify))
+        .route("/api/logout", post(logout))
+        .route("/api/mail/list", post(mail_list))
+        .route("/api/mail/inbox", post(mail_inbox))
+        .route("/api/mail/get", post(mail_get))
+        .route("/api/logs", get(list_logs).delete(clear_logs))
+        .route("/api/settings", get(settings_view))
+        .route("/api/models", get(list_models))
+        .route("/api/model", post(set_model))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_api_key,
+        ));
     let app = Router::new()
         .route("/", get(crate::web::index))
         .route("/assets/css/tokens.css", get(crate::web::tokens))
@@ -30,18 +54,8 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/assets/js/store.js", get(crate::web::js_store))
         .route("/assets/js/components.js", get(crate::web::js_components))
         .route("/assets/js/main.js", get(crate::web::js_main))
-        .route("/api/session", get(session_status))
-        .route("/api/login/otp", post(login_otp))
-        .route("/api/login/verify", post(login_verify))
-        .route("/api/logout", post(logout))
-        .route("/api/mail/list", post(mail_list))
-        .route("/api/mail/inbox", post(mail_inbox))
-        .route("/api/mail/get", post(mail_get))
-        .route("/api/logs", get(list_logs).delete(clear_logs))
-        .route("/api/settings", get(settings_view))
-        .route("/api/models", get(list_models))
-        .route("/api/model", post(set_model))
         .route("/healthz", get(healthz))
+        .merge(api)
         .with_state(state.clone());
     let addr: SocketAddr = format!("{}:{}", host, port)
         .parse()
@@ -57,6 +71,79 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|err| AppError::io(format!("the server stopped with an error: {}", err)))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|addr| addr.is_loopback())
+            .unwrap_or(false)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn require_api_key(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let expected = state.cfg.server.api_key.trim();
+    if expected.is_empty() {
+        return next.run(request).await;
+    }
+    let provided = request
+        .headers()
+        .get("x-api-key")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        next.run(request).await
+    } else {
+        fail(AppError::auth(String::from(
+            "a valid X-API-Key header is required",
+        )))
+    }
+}
+
+/// Sliding window limit for the login routes, keyed by route and email so
+/// one address cannot be flooded with codes or guesses. Runs after the api
+/// key check, so unauthenticated traffic never reaches it.
+fn login_rate_limited(route: &str, email: &str, max: usize) -> bool {
+    static HITS: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+    let hits = HITS.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    let key = format!("{}:{}", route, email.to_lowercase());
+    let mut map = match hits.lock() {
+        Ok(map) => map,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let entry = map.entry(key).or_default();
+    entry.retain(|at| now.duration_since(*at) < window);
+    if entry.len() >= max {
+        return true;
+    }
+    entry.push(now);
+    false
+}
+
+fn too_many_requests() -> Response {
+    let body = json!({
+        "ok": false,
+        "error": "rate_limited",
+        "detail": "too many login attempts for this email, wait a minute and try again"
+    });
+    (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()
 }
 
 async fn shutdown_signal() {
@@ -80,6 +167,7 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": true,
         "connected": state.connected_email().is_some(),
+        "auth_required": !state.cfg.server.api_key.trim().is_empty(),
         "version": env!("CARGO_PKG_VERSION")
     }))
 }
@@ -103,6 +191,10 @@ async fn login_otp(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         .unwrap_or("")
         .trim()
         .to_string();
+    if login_rate_limited("otp", &email, 5) {
+        state.record("POST", "/api/login/otp", 429, 0, "login code rate limited");
+        return too_many_requests();
+    }
     let result = auth::send_otp(&state.cfg, &email).await;
     match result {
         Ok(()) => {
@@ -142,6 +234,16 @@ async fn login_verify(State(state): State<AppState>, Json(body): Json<Value>) ->
         .unwrap_or("")
         .trim()
         .to_string();
+    if login_rate_limited("verify", &email, 10) {
+        state.record(
+            "POST",
+            "/api/login/verify",
+            429,
+            0,
+            "session verify rate limited",
+        );
+        return too_many_requests();
+    }
     let outcome = verify_and_store(&state, &email, &code).await;
     match outcome {
         Ok(session) => {
@@ -324,12 +426,16 @@ async fn clear_logs(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn settings_view(State(state): State<AppState>) -> Json<Value> {
+    let mut cfg = (*state.cfg).clone();
+    let api_key_set = !cfg.server.api_key.trim().is_empty();
+    cfg.server.api_key = String::new();
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "connected": state.connected_email().is_some(),
         "email": state.connected_email().unwrap_or_default(),
-        "config": *state.cfg,
+        "api_key_set": api_key_set,
+        "config": cfg,
         "tunnel": crate::net::cloudflared::status()
     }))
 }
@@ -376,5 +482,21 @@ async fn set_model(State(state): State<AppState>, Json(body): Json<Value>) -> Re
             );
             fail(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_rate_limit_trips_after_max_hits() {
+        let email = "ratelimit-test@example.com";
+        for _ in 0..3 {
+            assert!(!login_rate_limited("test-route", email, 3));
+        }
+        assert!(login_rate_limited("test-route", email, 3));
+        // A different email has its own window.
+        assert!(!login_rate_limited("test-route", "other@example.com", 3));
     }
 }
