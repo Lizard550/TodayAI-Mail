@@ -283,7 +283,12 @@ Other routes:
 | DELETE | `/api/logs` | Clear the request log |
 | GET | `/api/settings` | Current config and connection state |
 
-The full reference with every field is in `docs/API.md`.
+The full reference with every field is in `docs/API.md`. A machine readable
+OpenAPI 3.0 spec is in `openapi.yaml` at the repo root, served by the running
+server at `GET /openapi.yaml`, with an interactive Swagger UI page at
+`GET /docs`. Both are public and only describe the endpoints; every `/api/*`
+route still requires the `X-API-Key` header, which the docs page asks for
+through its Authorize button and sends only to this server.
 
 ---
 
@@ -363,6 +368,7 @@ TodayAI-Mail/
 │           └── store.js                 # Shared panel state store
 ├── docs/
 │   └── API.md                           # Full API reference for every route
+├── openapi.yaml                         # OpenAPI 3.0 spec, served at /openapi.yaml with Swagger UI at /docs
 ├── src/
 │   ├── gmail/
 │   │   ├── cache.rs                     # Time-based response cache

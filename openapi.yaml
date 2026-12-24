@@ -1,0 +1,747 @@
+openapi: 3.0.3
+info:
+  title: TodayAI-Mail API
+  version: 1.0.0
+  description: |
+    Local API that reads Gmail through a connected Today AI account.
+    Every /api route requires the password from server.api_key in
+    config.json, sent in the X-API-Key header. When api_key is empty the
+    server only binds a loopback host and the tunnel refuses to start.
+    Mail routes also need a Today AI session connected through the login
+    routes or the web panel.
+servers:
+  - url: http://127.0.0.1:8787
+    description: Default local panel and API port
+security:
+  - ApiKeyAuth: []
+tags:
+  - name: Health
+  - name: Session
+  - name: Mail
+  - name: Models
+  - name: Logs
+  - name: Settings
+  - name: Docs
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Process health
+      description: |
+        Public, no api key needed. Never returns the connected email.
+      security: []
+      responses:
+        '200':
+          description: Server is up
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /openapi.yaml:
+    get:
+      tags: [Docs]
+      summary: This OpenAPI specification
+      description: |
+        Public, no api key needed. The document only describes the
+        endpoints and carries no account data or secrets.
+      security: []
+      responses:
+        '200':
+          description: OpenAPI 3.0 document in YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /docs:
+    get:
+      tags: [Docs]
+      summary: Interactive API documentation page
+      description: |
+        Public page that renders this specification with Swagger UI.
+        Use the Authorize button to enter the api key; it is sent only
+        to this server in the X-API-Key header and is not stored.
+      security: []
+      responses:
+        '200':
+          description: HTML documentation page
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/session:
+    get:
+      tags: [Session]
+      summary: Connected Today account and tunnel state
+      responses:
+        '200':
+          description: Session state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/login/otp:
+    post:
+      tags: [Session]
+      summary: Send a login code to an email address
+      description: |
+        Today sends a six digit code to the address. Limited to 5 code
+        sends per email per minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: name@gmail.com
+      responses:
+        '200':
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/login/verify:
+    post:
+      tags: [Session]
+      summary: Verify a login code and save the session
+      description: |
+        On success the session is stored on disk with owner only
+        permission and survives a restart. Limited to 10 verify
+        attempts per email per minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: name@gmail.com
+                code:
+                  type: string
+                  description: The six digit code sent by email
+                  example: '123456'
+      responses:
+        '200':
+          description: Session connected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, email]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  email:
+                    type: string
+                    format: email
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/logout:
+    post:
+      tags: [Session]
+      summary: Remove the saved Today session
+      responses:
+        '200':
+          description: Session removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/mail/list:
+    post:
+      tags: [Mail]
+      summary: List connected Gmail accounts, or list messages
+      description: |
+        With an empty object body this lists every Gmail account
+        connected to the Today account. When from or to is given it
+        lists messages instead, like the inbox route. Replies are
+        cached for mail.list_cache_seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ListQuery'
+            examples:
+              accounts:
+                summary: List connected Gmail accounts
+                value: {}
+              messages:
+                summary: List messages from a sender
+                value:
+                  from: sender@example.com
+                  to: you@gmail.com
+                  limit: 10
+      responses:
+        '200':
+          description: Connected accounts or message metadata
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/GmailAccounts'
+                  - $ref: '#/components/schemas/MessageList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/mail/inbox:
+    post:
+      tags: [Mail]
+      summary: List messages from a sender in a Gmail inbox
+      description: |
+        Both from and to are required. Metadata only, newest first.
+        Replies are cached for mail.list_cache_seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from:
+                  type: string
+                  description: Who sent the messages
+                  example: sender@example.com
+                to:
+                  type: string
+                  description: Whose Gmail inbox is read
+                  example: you@gmail.com
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 25
+                  description: At most this many messages, clamped to 25
+                  example: 10
+      responses:
+        '200':
+          description: Message metadata, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/mail/get:
+    post:
+      tags: [Mail]
+      summary: Read one full email
+      description: |
+        Locating an email needs at least one of id, from or subject.
+        The id is copied from a list or inbox reply. Replies are
+        cached for mail.detail_cache_seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: Message id from a list or inbox reply
+                from:
+                  type: string
+                  description: Sender of the email
+                to:
+                  type: string
+                  description: Recipient whose Gmail is read
+                subject:
+                  type: string
+                  description: Subject of the email
+                date:
+                  type: string
+                  description: Date string as returned by the inbox route
+            examples:
+              byId:
+                summary: By id from an inbox reply
+                value:
+                  id: the-id-from-an-inbox-reply
+              bySenderSubject:
+                summary: By sender and subject
+                value:
+                  from: sender@example.com
+                  subject: verify your account
+      responses:
+        '200':
+          description: One full email
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, message]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  message:
+                    $ref: '#/components/schemas/MailFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No email matched the locator
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/models:
+    get:
+      tags: [Models]
+      summary: Models available to the connected account
+      description: |
+        The models list is empty when no Today account is connected.
+      responses:
+        '200':
+          description: Model list and current selection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, models, selected]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  models:
+                    type: array
+                    items:
+                      type: string
+                  selected:
+                    type: string
+                    description: Currently selected model, empty when unset
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/model:
+    post:
+      tags: [Models]
+      summary: Switch the model used for mail prompts
+      description: |
+        The selection is switched on the Today account, read back to
+        confirm, and remembered across restarts. A model the plan
+        does not offer is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model:
+                  type: string
+                  example: deepseek-v4.1-flash
+      responses:
+        '200':
+          description: Model selected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, selected]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  selected:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/logs:
+    get:
+      tags: [Logs]
+      summary: Recent request log entries
+      description: Newest first. The memory view keeps the last 500 calls.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: How many entries to return, clamped between 1 and 500
+          schema:
+            type: integer
+            default: 200
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: Log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, logs]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  logs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Logs]
+      summary: Clear the request log
+      responses:
+        '200':
+          description: Log cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/settings:
+    get:
+      tags: [Settings]
+      summary: Live config and connection state
+      description: |
+        The config is returned with server.api_key redacted to an empty
+        string; api_key_set says whether a key is configured.
+      responses:
+        '200':
+          description: Settings view
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        The password set in server.api_key in config.json. Required on
+        every /api route when api_key is not empty.
+  responses:
+    BadRequest:
+      description: The body is not parseable or misses a required field
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: |
+        The X-API-Key header is missing or wrong, or no Today account
+        is connected for a route that needs one
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: |
+        Login code or verify attempts for one email exceeded the per
+        minute limit, 5 code sends or 10 verify tries
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+            example:
+              ok: false
+              error: rate_limited
+              detail: too many login attempts for this email, wait a minute and try again
+    UpstreamError:
+      description: The Today upstream failed, refused or timed out
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          example: true
+    Error:
+      type: object
+      required: [ok, error, detail]
+      properties:
+        ok:
+          type: boolean
+          example: false
+        error:
+          type: string
+          description: |
+            Machine readable label, one of auth_error, config_error,
+            json_error, not_found, rate_limited, today_error,
+            http_error or io_error
+          example: auth_error
+        detail:
+          type: string
+          description: The reason in one sentence
+          example: a valid X-API-Key header is required
+    Health:
+      type: object
+      required: [ok, connected, auth_required, version]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        connected:
+          type: boolean
+          description: Whether a Today account session is connected
+        auth_required:
+          type: boolean
+          description: Whether server.api_key is set
+        version:
+          type: string
+          example: 1.0.0
+    Tunnel:
+      type: object
+      required: [pid, port, url]
+      properties:
+        pid:
+          type: integer
+        port:
+          type: integer
+        url:
+          type: string
+          example: https://words-and-words.trycloudflare.com
+    Session:
+      type: object
+      required: [ok, connected, email, tunnel]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        connected:
+          type: boolean
+        email:
+          type: string
+          description: Connected Today account email, empty when none
+        tunnel:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Tunnel'
+    ListQuery:
+      type: object
+      properties:
+        from:
+          type: string
+          description: Who sent the messages
+        to:
+          type: string
+          description: Whose Gmail inbox is read
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 25
+          description: At most this many messages, clamped to 25
+    GmailAccounts:
+      type: object
+      required: [ok, gmail_accounts]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        gmail_accounts:
+          type: array
+          items:
+            type: string
+            format: email
+    MailMeta:
+      type: object
+      required: [id, from, to, subject, date, snippet, unread]
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        subject:
+          type: string
+        date:
+          type: string
+        snippet:
+          type: string
+        unread:
+          type: boolean
+    MessageList:
+      type: object
+      required: [ok, messages]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/MailMeta'
+    MailFull:
+      type: object
+      required: [id, from, to, cc, subject, date, body_text, attachments, truncated]
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        cc:
+          type: string
+        subject:
+          type: string
+        date:
+          type: string
+        body_text:
+          type: string
+          description: Complete plain text body
+        attachments:
+          type: array
+          description: Attachment file names only
+          items:
+            type: string
+        truncated:
+          type: boolean
+          description: True only when the body was cut
+    LogEntry:
+      type: object
+      required: [time, method, path, status, ms, note]
+      properties:
+        time:
+          type: string
+          description: Local time formatted dd-mm-yyyy hh:mm:ss
+          example: 24-12-2026 12:49:11
+        method:
+          type: string
+          example: POST
+        path:
+          type: string
+          example: /api/mail/inbox
+        status:
+          type: integer
+          example: 200
+        ms:
+          type: integer
+          description: How long the call took in milliseconds
+        note:
+          type: string
+    Config:
+      type: object
+      required: [settings, server, today, mail]
+      properties:
+        settings:
+          type: object
+          required: [sleep_seconds]
+          properties:
+            sleep_seconds:
+              type: integer
+              format: int64
+        server:
+          type: object
+          required: [host, port, api_key]
+          properties:
+            host:
+              type: string
+              example: 127.0.0.1
+            port:
+              type: integer
+              example: 8787
+            api_key:
+              type: string
+              description: Always redacted to an empty string in this response
+              example: ''
+        today:
+          type: object
+          required: [web_origin, api_origin, token_audience, app_version, app_build, poll_interval_ms, poll_timeout_seconds]
+          properties:
+            web_origin:
+              type: string
+            api_origin:
+              type: string
+            token_audience:
+              type: string
+            app_version:
+              type: string
+            app_build:
+              type: integer
+              format: int64
+            poll_interval_ms:
+              type: integer
+              format: int64
+            poll_timeout_seconds:
+              type: integer
+              format: int64
+        mail:
+          type: object
+          required: [list_cache_seconds, detail_cache_seconds]
+          properties:
+            list_cache_seconds:
+              type: integer
+              format: int64
+            detail_cache_seconds:
+              type: integer
+              format: int64
+    Settings:
+      type: object
+      required: [ok, version, connected, email, api_key_set, config, tunnel]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        version:
+          type: string
+          example: 1.0.0
+        connected:
+          type: boolean
+        email:
+          type: string
+          description: Connected Today account email, empty when none
+        api_key_set:
+          type: boolean
+          description: Whether server.api_key is configured
+        config:
+          $ref: '#/components/schemas/Config'
+        tunnel:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Tunnel'
