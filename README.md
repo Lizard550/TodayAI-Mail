@@ -1,0 +1,421 @@
+<div align="center">
+
+<img width="100%" alt="header" src="https://capsule-render.vercel.app/api?type=waving&height=210&text=Today%20Gmail%20Bot&fontAlign=50&fontAlignY=36&fontSize=56&desc=Read%20Your%20Gmail%20Through%20a%20Today%20AI%20Account&descAlign=50&descAlignY=58"/>
+
+<img alt="typing" src="https://readme-typing-svg.demolab.com?font=Inter&size=18&duration=3000&pause=650&center=true&vCenter=true&width=900&lines=Today+AI+Login+%7C+Email+OTP;Gmail+List+and+Read+Through+Chat+Prompts;Local+Web+Panel+%7C+Request+Log+%7C+Cloudflare+Tunnel;Response+Caching+%7C+Proxy+Support"/>
+
+<p>
+  <img alt="rust" src="https://img.shields.io/badge/Rust-2021-f74c00?logo=rust&logoColor=white"/>
+  <img alt="platform" src="https://img.shields.io/badge/Platform-Today%20AI-111111"/>
+  <img alt="build" src="https://github.com/Yuurisan-N1/TodayAI-Mail/actions/workflows/build.yml/badge.svg"/>
+  <img alt="author" src="https://img.shields.io/badge/by-Yuurisandesu-111111"/>
+</p>
+
+<p>
+  <b>Today Gmail Bot</b> is a local web panel and API that reads your Gmail inbox through a Today AI account.<br/>
+  It signs in to one Today AI account with an email code, uses that account's own Gmail integration to list and read messages, turns each request into a chat prompt, and parses the answer back into structured mail data on a local panel at port 8787. A one command Cloudflare tunnel can publish that panel on a public link when needed.<br/>
+  Built and distributed by <b>Yuurisandesu</b>.
+</p>
+
+</div>
+
+---
+
+## Table of Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Logging In](#logging-in)
+- [Running the Bot](#running-the-bot)
+- [Run Modes](#run-modes)
+- [Cloudflare Tunnel](#cloudflare-tunnel)
+- [Using the API](#using-the-api)
+- [Web Panel](#web-panel)
+- [Features](#features)
+- [File Structure](#file-structure)
+- [Disclaimer](#disclaimer)
+
+---
+
+## Requirements
+
+- Rust stable toolchain, install from rustup.rs
+- Git
+- A Today AI account with Gmail already connected on the Today side
+
+---
+
+## Installation
+
+### Install Rust
+
+Linux and macOS:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source $HOME/.cargo/env
+```
+
+Verify:
+
+```bash
+rustc --version
+```
+
+Windows:
+
+Download and run the installer from https://rustup.rs, then reopen the terminal and verify:
+
+```cmd
+rustc --version
+```
+
+Termux on Android:
+
+```bash
+pkg update && pkg install proot-distro
+proot-distro install ubuntu
+proot-distro login ubuntu
+```
+
+Then inside Ubuntu:
+
+```bash
+apt update && apt install -y curl git build-essential pkg-config libssl-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source $HOME/.cargo/env
+```
+
+### Clone and Build
+
+Clone the repository:
+
+```bash
+git clone https://github.com/Yuurisan-N1/TodayAI-Mail.git
+cd TodayAI-Mail
+```
+
+Build the release binary:
+
+```bash
+./run.sh build
+```
+
+---
+
+## Configuration
+
+The bot reads `config.json` on startup.
+
+```json
+{
+  "settings": {
+    "sleep_seconds": 3600
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8787
+  },
+  "mail": {
+    "list_cache_seconds": 30,
+    "detail_cache_seconds": 300
+  }
+}
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `server.host` | `127.0.0.1` | Keep this value to keep the panel local, change only if the panel should bind to all interfaces |
+| `server.port` | `8787` | Port the panel listens on |
+| `mail.list_cache_seconds` | `30` | How long a list or inbox answer is cached before asking Today AI again |
+| `mail.detail_cache_seconds` | `300` | How long a single full email answer is cached |
+| `settings.sleep_seconds` | `3600` | Reserved pacing value, not used by the run loop directly |
+
+Proxy, optional, in `proxy.txt`:
+
+```
+http://user:pass@host:port
+socks5://user:pass@host:port
+```
+
+An empty `proxy.txt` means every request to Today AI goes direct.
+
+---
+
+## Logging In
+
+One Today AI account is connected at a time. The email must already have Gmail linked inside Today AI itself; this bot only talks to Today AI, it never talks to Google.
+
+Step one, request the code:
+
+```bash
+./run.sh login --email name@example.com
+```
+
+Step two, submit the code from the inbox:
+
+```bash
+./run.sh login-verify --code 123456
+```
+
+The session is saved to `database/login-state.json` with owner only file permission. Logging in again with a different email replaces the saved session.
+
+The same two steps are available from the panel itself under Account, Connect Today account, without touching the terminal.
+
+---
+
+## Running the Bot
+
+Make `run.sh` executable first on Linux or macOS:
+
+```bash
+chmod +x run.sh
+```
+
+Linux or macOS:
+
+```bash
+./run.sh run
+```
+
+Then open http://127.0.0.1:8787 in a browser.
+
+For background mode:
+
+```bash
+./run.sh bg
+tail -f todaygmail.log
+```
+
+For a detached screen session:
+
+```bash
+./run.sh screen
+screen -r todaygmail
+```
+
+Press `Ctrl+C` once to stop the bot cleanly when running in foreground.
+
+---
+
+## Run Modes
+
+| Mode | Command | Description |
+|---|---|---|
+| run | `./run.sh run` | Start the local panel and API in foreground |
+| login | `./run.sh login --email name@example.com` | Send a Today AI sign in code to the given email |
+| login verify | `./run.sh login-verify --code 123456` | Submit the code and save the session |
+| probe | `./run.sh probe` | Check the saved session and send one test chat message |
+| tunnel | `./run.sh tunnel` | Start a Cloudflare tunnel for the panel |
+| status | `./run.sh status` | Show the current tunnel link if one is live |
+| bg | `./run.sh bg` | Run in background with a log file |
+| screen | `./run.sh screen` | Run inside a detached screen session |
+| stop | `./run.sh stop` | Stop the running panel |
+| stop tunnel | `./run.sh stop tunnel` | Stop the Cloudflare tunnel only |
+| build | `./run.sh build` | Build the release binary only |
+
+---
+
+## Cloudflare Tunnel
+
+A Cloudflare quick tunnel can publish the local panel on a public https link without a Cloudflare account.
+
+```bash
+./run.sh tunnel
+```
+
+The bot downloads the right `cloudflared` build for the current platform into `bin/` the first time it is needed, then starts it against the configured port and prints the public link. The same link is shown by:
+
+```bash
+./run.sh status
+```
+
+Stop the tunnel with:
+
+```bash
+./run.sh stop tunnel
+```
+
+Since the panel itself carries no API key, treat the tunnel link as a private link and close the tunnel when it is not needed.
+
+---
+
+## Using the API
+
+Every mail route needs a Today AI session to already be connected through login.
+
+List every linked Gmail account recognised by Today AI:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/mail/list \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+List messages between a sender and a recipient:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/mail/inbox \
+  -H "Content-Type: application/json" \
+  -d '{"from":"sender@example.com","to":"you@gmail.com","limit":20}'
+```
+
+Read one full email by its id, or by its sender, recipient, subject, and date:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/mail/get \
+  -H "Content-Type: application/json" \
+  -d '{"id":"the id returned by list or inbox"}'
+```
+
+Other routes:
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/healthz` | Process health and whether a Today AI session is connected |
+| GET | `/api/session` | Connected email and current tunnel state |
+| GET | `/api/models` | Models available to the connected Today AI account |
+| POST | `/api/model` | Switch the model used for mail prompts |
+| GET | `/api/logs` | Recent request log entries |
+| DELETE | `/api/logs` | Clear the request log |
+| GET | `/api/settings` | Current config and connection state |
+
+The full reference with every field is in `docs/API.md`.
+
+---
+
+## Web Panel
+
+Open http://127.0.0.1:8787 in a browser. The panel has no API key and no password; its only protection is staying on `127.0.0.1` unless a tunnel is deliberately started.
+
+The panel lets you connect or disconnect the Today AI account, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
+
+---
+
+## Features
+
+### Today AI Login
+One Today AI account is connected using an email one time code. The session cookie, the account id, and the connected email are saved locally and reused on every later run until a new login replaces it.
+
+### Gmail Access Through Today AI
+The bot never talks to Google or to any Gmail API directly. Every mail request is turned into a plain language instruction, sent to the connected Today AI account as a fresh chat turn, and the account's own Gmail integration on the Today side supplies the actual data.
+
+### Structured Parsing with Repair
+The chat answer is expected back as JSON in a fixed shape. If the first answer cannot be parsed, the bot asks once more with the same question and the broken answer attached, asking specifically for the same shape again, before giving up.
+
+### Account List
+Calling list with no sender or recipient asks Today AI which Gmail accounts it currently has linked, so the correct address can be used in later calls.
+
+### Inbox Search
+Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, and the message id. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
+
+### Full Message Read
+A single email can be fetched either by its id from a previous list, or directly by its sender, recipient, subject, and date. The full body is returned.
+
+### Response Caching
+A list answer is cached for a configurable number of seconds, and a single message answer is cached separately for longer, so the same question asked twice in a short window does not need a second chat turn.
+
+### Model Selection
+The model used for every mail prompt can be read and changed through the API or the panel, and the chosen model is remembered across restarts.
+
+### Request Log
+Every call the panel itself handles is recorded with its method, its path, its status, its timing in milliseconds, and a short note, both in memory for the panel view and appended to a log file on disk.
+
+### Cloudflare Tunnel
+A single command downloads cloudflared for the current platform if needed and opens a public link to the local panel with no Cloudflare account required.
+
+### Proxy Support
+An optional proxy in `proxy.txt` routes every request made to Today AI. Leaving the file empty connects directly.
+
+### Docker Support
+A Dockerfile and a compose file are included for container deployment, with the working directory mounted so the session, the cache, and the log stay on the host.
+
+---
+
+## File Structure
+
+```text
+TodayAI-Mail/
+├── .github/
+│   └── workflows/
+│       └── build.yml                    # CI: 3-platform matrix build
+├── assets/
+│   ├── icon.ico                         # Windows binary icon
+│   ├── icon.png                         # App icon
+│   └── web/
+│       ├── index.html                   # Panel shell
+│       ├── css/
+│       │   ├── app.css                  # Panel page styles
+│       │   ├── glass.css                # Glass-style panel components
+│       │   ├── layout.css               # Panel layout and responsive grid
+│       │   ├── motion.css               # Panel animation and transition rules
+│       │   └── tokens.css               # Panel color and spacing tokens
+│       └── js/
+│           ├── api.js                   # Panel API client, fetch wrappers for every route
+│           ├── app.js                   # Panel bootstrap and view wiring
+│           ├── components.js            # Reusable panel UI pieces
+│           ├── i18n.js                  # Panel interface translations
+│           ├── main.js                  # Panel state, routing, and event handling
+│           ├── prefs.js                 # Panel theme and language persistence
+│           └── store.js                 # Shared panel state store
+├── docs/
+│   └── API.md                           # Full API reference for every route
+├── src/
+│   ├── gmail/
+│   │   ├── cache.rs                     # Time-based response cache
+│   │   ├── mod.rs
+│   │   ├── parse.rs                     # JSON parsers for list, get, and account answers
+│   │   ├── prompt.rs                    # Prompt text builders sent to Today AI
+│   │   └── service.rs                   # Core state, caching, and mail logic
+│   ├── net/
+│   │   ├── cloudflared.rs               # Cloudflare tunnel download, start, stop, status
+│   │   ├── mod.rs
+│   │   └── proxy.rs                     # Proxy loader
+│   ├── support/
+│   │   ├── banner.rs                    # ASCII banner and terminal title
+│   │   ├── consts.rs                    # File path constants
+│   │   ├── error.rs                     # Error types and HTTP status mapping
+│   │   ├── log.rs                       # Colored log helpers
+│   │   └── mod.rs
+│   ├── today/
+│   │   ├── auth.rs                      # Email code request and verification against Today AI
+│   │   ├── chat.rs                      # Chat turn sender and reply poller
+│   │   ├── client.rs                    # Today AI HTTP client and device identity
+│   │   ├── mod.rs
+│   │   ├── model.rs                     # Model list fetch and selection
+│   │   └── session.rs                   # Session file read, write, and pending login state
+│   ├── config.rs                        # Config loader and schema
+│   ├── main.rs                          # Entry point, CLI commands, mode dispatch
+│   ├── server.rs                        # HTTP routes for the panel and the API
+│   └── web.rs                           # Embedded panel asset server
+├── .dockerignore
+├── .gitignore
+├── build.rs                             # Build script, embeds the Windows icon
+├── Cargo.lock
+├── Cargo.toml                           # Project manifest and dependencies
+├── config.json                          # Server, cache, and pacing settings
+├── docker-compose.yml                   # Compose file, mounts the working directory
+├── Dockerfile                           # Container image
+├── FEATURES.md                          # Feature status notes
+├── HOWTO.txt                             # Quick start guide
+├── LICENSE                               # License file
+├── Makefile                              # make targets: build, release, run, start, clean, size
+├── proxy.txt                             # Proxy list, optional
+├── README.md                             # This file
+├── run.bat                               # Windows run helper, same modes as run.sh
+├── run.sh                                # Run helper: build, run, login, login-verify, probe, tunnel, status, bg, screen, stop
+└── SECURITY.md                           # Deployment security notes
+```
+
+---
+
+## Disclaimer
+
+This tool is built for educational and technical exploration purposes. Use it wisely and at your own responsibility.
+
+---
+
+<div align="center">
+<img width="100%" alt="footer" src="https://capsule-render.vercel.app/api?type=waving&height=120&section=footer"/>
+</div>
