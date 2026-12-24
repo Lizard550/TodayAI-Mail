@@ -31,6 +31,14 @@ panel asks for the key once and keeps it in the browser local storage.
 curl http://127.0.0.1:8787/api/session -H 'X-API-Key: your-password'
 ```
 
+An optional second password, `server.readonly_api_key`, can be sent in the
+same header instead. It only reaches the read routes: `GET /api/session`,
+`POST /api/mail/list`, `POST /api/mail/inbox`, `POST /api/mail/get`,
+`GET /api/models` and `GET /api/settings`. Every other route answers `403`
+with error `forbidden`, so the readonly key is the one to hand to a bot
+that only reads mail. It only takes effect when `api_key` is also set, and
+the web panel always uses the full key.
+
 With an empty `api_key` the server only binds a loopback host
 (`127.0.0.1` or `localhost`) and refuses to start on any other
 `server.host`, and the Cloudflare tunnel refuses to start at all. That is
@@ -50,6 +58,7 @@ Every route answers with:
 | --- | --- |
 | 400 | the body is not parseable or misses a required field |
 | 401 | the `X-API-Key` header is missing or wrong |
+| 403 | the readonly api key was used on a route it cannot reach |
 | 429 | login code or verify attempts for one email exceeded the per minute limit (5 code sends, 10 verify tries) |
 | 502 | the Today upstream failed, refused or timed out |
 
@@ -88,8 +97,9 @@ sends per email per minute, then `429`.
 ```
 
 Answers `{ "ok": true, "email": "name@gmail.com" }`. The session is written
-to `database/login-state.json` with owner only permission and survives a
-restart. Limited to 10 verify attempts per email per minute, then `429`.
+to `database/login-state.json` with owner only permission, encrypted at
+rest under a key derived from `server.api_key` (or a generated local key
+file when no api key is set), and survives a restart. Limited to 10 verify attempts per email per minute, then `429`.
 
 ### POST /api/logout
 
@@ -202,16 +212,47 @@ appended to `database/requests.jsonl`.
 
 Clears the in memory view. Answers `{ "ok": true }`.
 
+## Audit
+
+### GET /api/audit?limit=200
+
+Every `/api/*` call is recorded in `database/audit.jsonl`, one JSON object
+per line, rotating to `audit.jsonl.1` at 1 MiB. Entries carry time, client
+ip, the first `X-Forwarded-For` value when a proxy sent one, method, path,
+which key identity was used (`full`, `readonly` or `rejected`, never the
+key value) and the response status. Bodies, email content and login codes
+are never recorded. Full key only; the readonly key gets `403`.
+
+```json
+{
+  "ok": true,
+  "audit": [
+    {
+      "time": "2026-12-24T15:40:00+07:00",
+      "ip": "127.0.0.1",
+      "forwarded_for": null,
+      "method": "GET",
+      "path": "/api/session",
+      "key": "readonly",
+      "status": 200
+    }
+  ]
+}
+```
+
+Newest first, `limit` clamped between 1 and 500.
+
 ## Settings
 
 ### GET /api/settings
 
 The live config.json plus the crate version and connection state.
-`server.api_key` is always redacted to an empty string; `api_key_set` says
-whether a key is configured:
+`server.api_key` and `server.readonly_api_key` are always redacted to
+empty strings; `api_key_set` and `readonly_api_key_set` say whether each
+key is configured:
 
 ```json
-{ "ok": true, "version": "1.0.0", "connected": true, "email": "name@gmail.com", "api_key_set": true, "config": { "settings": {}, "server": {}, "today": {}, "mail": {} }, "tunnel": null }
+{ "ok": true, "version": "1.0.0", "connected": true, "email": "name@gmail.com", "api_key_set": true, "readonly_api_key_set": false, "config": { "settings": {}, "server": {}, "today": {}, "mail": {} }, "tunnel": null }
 ```
 
 ## How a mail request runs

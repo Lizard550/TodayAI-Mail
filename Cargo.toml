@@ -11,11 +11,15 @@ path = "src/main.rs"
 
 [dependencies]
 axum = "0.7"
+chacha20poly1305 = "0.10"
 chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
+hkdf = "0.12"
+rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 urlencoding = "2"

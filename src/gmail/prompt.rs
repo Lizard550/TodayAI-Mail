@@ -93,18 +93,23 @@ pub fn inbox_prompt(query: &ListQuery) -> String {
             query.to.clone().unwrap_or_default()
         ));
     }
+    lines.push("Search the inbox carefully and completely before you reply.".to_string());
+    lines.push("If the exact recipient address does not exist, read the closest Gmail account of this Today user that matches the recipient text, ignoring case and missing characters.".to_string());
+    lines.push("Match the sender by its email address, ignoring case and the display name around it. Include an email only when its sender address matches.".to_string());
     match query.limit {
         Some(value) => lines.push(format!(
-            "Return at most {} emails. If there are fewer, return all of them.",
+            "Return at most {} emails, the newest first. If there are fewer, return all of them. Before you reply, recount the emails and make sure none is missing and none is extra.",
             value
         )),
-        None => lines.push("Return all of them.".to_string()),
+        None => lines.push(
+            "Return all of them. Before you reply, recount the emails and make sure none is missing and none is extra.".to_string(),
+        ),
     }
     lines.push("For each email include: id, from, to, subject, date, snippet, unread.".to_string());
     lines.push("Read the Gmail inbox live right now. Do not rely on memory or any earlier answer in this conversation.".to_string());
     lines.push("Reply ONLY with JSON exactly in this shape, nothing else:".to_string());
     lines.push("{\"ok\":true,\"messages\":[{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"subject\":\"\",\"date\":\"\",\"snippet\":\"\",\"unread\":false}]}".to_string());
-    lines.push("Never include the full body, never invent emails. If nothing matches, reply {\"ok\":true,\"messages\":[]}.".to_string());
+    lines.push("Never include the full body, never invent emails. If nothing matches, reply {\"ok\":true,\"messages\":[]}. All emails must be real entries from the inbox.".to_string());
     lines.join("\n")
 }
 

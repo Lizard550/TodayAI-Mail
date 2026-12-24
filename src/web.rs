@@ -173,6 +173,7 @@ mod tests {
             "/api/mail/inbox:",
             "/api/mail/get:",
             "/api/logs:",
+            "/api/audit:",
             "/api/settings:",
             "/api/models:",
             "/api/model:",

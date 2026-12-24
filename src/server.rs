@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -35,6 +35,7 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/api/mail/inbox", post(mail_inbox))
         .route("/api/mail/get", post(mail_get))
         .route("/api/logs", get(list_logs).delete(clear_logs))
+        .route("/api/audit", get(list_audit))
         .route("/api/settings", get(settings_view))
         .route("/api/models", get(list_models))
         .route("/api/model", post(set_model))
@@ -69,7 +70,10 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         "The Today Gmail panel is listening on {} port {}",
         host, port
     ));
-    axum::serve(listener, app)
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|err| AppError::io(format!("the server stopped with an error: {}", err)))
@@ -94,27 +98,111 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum KeyIdentity {
+    Full,
+    Readonly,
+    Rejected,
+}
+
+impl KeyIdentity {
+    fn label(&self) -> &'static str {
+        match self {
+            KeyIdentity::Full => "full",
+            KeyIdentity::Readonly => "readonly",
+            KeyIdentity::Rejected => "rejected",
+        }
+    }
+}
+
+/// Which key a request carries. With no api key configured the server is
+/// loopback only and every caller is the operator, so identity is full
+/// and a readonly key has no effect until an api key is also set.
+fn classify_key(api_key: &str, readonly_api_key: &str, provided: &str) -> KeyIdentity {
+    let expected = api_key.trim();
+    if expected.is_empty() {
+        return KeyIdentity::Full;
+    }
+    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        return KeyIdentity::Full;
+    }
+    let readonly = readonly_api_key.trim();
+    if !readonly.is_empty() && constant_time_eq(provided.as_bytes(), readonly.as_bytes()) {
+        return KeyIdentity::Readonly;
+    }
+    KeyIdentity::Rejected
+}
+
+/// The only routes a readonly key may use: reading session state, mail,
+/// models and the redacted settings view. Login, logout, model changes,
+/// log clearing and the audit trail stay with the full key.
+fn readonly_allowed(method: &str, path: &str) -> bool {
+    matches!(
+        (method, path),
+        ("GET", "/api/session")
+            | ("POST", "/api/mail/list")
+            | ("POST", "/api/mail/inbox")
+            | ("POST", "/api/mail/get")
+            | ("GET", "/api/models")
+            | ("GET", "/api/settings")
+    )
+}
+
+fn forbidden() -> Response {
+    let body = json!({
+        "ok": false,
+        "error": "forbidden",
+        "detail": "the readonly api key cannot use this endpoint"
+    });
+    (StatusCode::FORBIDDEN, Json(body)).into_response()
+}
+
 async fn require_api_key(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
-    let expected = state.cfg.server.api_key.trim();
-    if expected.is_empty() {
-        return next.run(request).await;
-    }
+    let method = request.method().to_string();
+    let path = request.uri().path().to_string();
+    let ip = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip().to_string())
+        .unwrap_or_else(|| String::from("unknown"));
+    let forwarded_for = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let provided = request
         .headers()
         .get("x-api-key")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
-        next.run(request).await
-    } else {
-        fail(AppError::auth(String::from(
+    let identity = classify_key(
+        &state.cfg.server.api_key,
+        &state.cfg.server.readonly_api_key,
+        provided,
+    );
+    let response = match identity {
+        KeyIdentity::Full => next.run(request).await,
+        KeyIdentity::Readonly if readonly_allowed(&method, &path) => next.run(request).await,
+        KeyIdentity::Readonly => forbidden(),
+        KeyIdentity::Rejected => fail(AppError::auth(String::from(
             "a valid X-API-Key header is required",
-        )))
-    }
+        ))),
+    };
+    crate::support::audit::record(
+        &ip,
+        forwarded_for.as_deref(),
+        &method,
+        &path,
+        identity.label(),
+        response.status().as_u16(),
+    );
+    response
 }
 
 /// Sliding window limit for the login routes, keyed by route and email so
@@ -250,7 +338,7 @@ async fn login_verify(State(state): State<AppState>, Json(body): Json<Value>) ->
     match outcome {
         Ok(session) => {
             state.install_session(session.clone());
-            let _ = save_session(&session);
+            let _ = save_session(&session, &state.cfg.server.api_key);
             state.record(
                 "POST",
                 "/api/login/verify",
@@ -422,6 +510,17 @@ async fn list_logs(
     Json(json!({ "ok": true, "logs": state.logs_json(limit) }))
 }
 
+async fn list_audit(
+    Query(params): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let limit = params
+        .get("limit")
+        .and_then(|item| item.parse::<usize>().ok())
+        .unwrap_or(200)
+        .clamp(1, 500);
+    Json(json!({ "ok": true, "audit": crate::support::audit::recent(limit) }))
+}
+
 async fn clear_logs(State(state): State<AppState>) -> Json<Value> {
     state.clear_logs();
     Json(json!({ "ok": true }))
@@ -430,13 +529,16 @@ async fn clear_logs(State(state): State<AppState>) -> Json<Value> {
 async fn settings_view(State(state): State<AppState>) -> Json<Value> {
     let mut cfg = (*state.cfg).clone();
     let api_key_set = !cfg.server.api_key.trim().is_empty();
+    let readonly_api_key_set = !cfg.server.readonly_api_key.trim().is_empty();
     cfg.server.api_key = String::new();
+    cfg.server.readonly_api_key = String::new();
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "connected": state.connected_email().is_some(),
         "email": state.connected_email().unwrap_or_default(),
         "api_key_set": api_key_set,
+        "readonly_api_key_set": readonly_api_key_set,
         "config": cfg,
         "tunnel": crate::net::cloudflared::status()
     }))
@@ -500,5 +602,45 @@ mod tests {
         assert!(login_rate_limited("test-route", email, 3));
         // A different email has its own window.
         assert!(!login_rate_limited("test-route", "other@example.com", 3));
+    }
+
+    #[test]
+    fn keys_classify_into_full_readonly_and_rejected() {
+        assert_eq!(classify_key("full-key", "read-key", "full-key"), KeyIdentity::Full);
+        assert_eq!(
+            classify_key("full-key", "read-key", "read-key"),
+            KeyIdentity::Readonly
+        );
+        assert_eq!(classify_key("full-key", "read-key", "nope"), KeyIdentity::Rejected);
+        assert_eq!(classify_key("full-key", "read-key", ""), KeyIdentity::Rejected);
+        // No readonly key configured: only the full key works.
+        assert_eq!(classify_key("full-key", "", "read-key"), KeyIdentity::Rejected);
+        // No api key at all: loopback mode, caller is the operator.
+        assert_eq!(classify_key("", "read-key", ""), KeyIdentity::Full);
+    }
+
+    #[test]
+    fn readonly_key_only_reaches_read_routes() {
+        for (method, path) in [
+            ("GET", "/api/session"),
+            ("POST", "/api/mail/list"),
+            ("POST", "/api/mail/inbox"),
+            ("POST", "/api/mail/get"),
+            ("GET", "/api/models"),
+            ("GET", "/api/settings"),
+        ] {
+            assert!(readonly_allowed(method, path), "{} {}", method, path);
+        }
+        for (method, path) in [
+            ("POST", "/api/login/otp"),
+            ("POST", "/api/login/verify"),
+            ("POST", "/api/logout"),
+            ("POST", "/api/model"),
+            ("GET", "/api/logs"),
+            ("DELETE", "/api/logs"),
+            ("GET", "/api/audit"),
+        ] {
+            assert!(!readonly_allowed(method, path), "{} {}", method, path);
+        }
     }
 }

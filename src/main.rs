@@ -114,13 +114,13 @@ async fn run() -> AppResult<()> {
             let uid = client.resolve_uid(&temp).await?;
             temp.uid = uid.clone();
             let stored = auth::build_session(&email, &normal, &uid);
-            save_session(&stored)?;
+            save_session(&stored, &cfg.server.api_key)?;
             lg("The Today session was verified and saved");
             Ok(())
         }
         Commands::Probe => {
             let cfg = Config::load()?;
-            let stored = load_session()
+            let stored = load_session(&cfg.server.api_key)
                 .ok_or_else(|| AppError::auth(String::from("no Today session is saved")))?;
             let client = Client::new(cfg.clone())?;
             let account = Account::from_session(&stored);
