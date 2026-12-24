@@ -14,6 +14,8 @@ const I18N = (() => {
       'Today Gmail': 'Today Gmail',
       'Mail panel': 'Panel surel',
       Mail: 'Surel', Account: 'Akun', Docs: 'Dokumentasi', Logs: 'Log', Settings: 'Pengaturan',
+ 'Connect Gmail account': 'Hubungkan akun Gmail', 'Connect Gmail': 'Hubungkan Gmail', 'Disconnect Gmail': 'Putuskan Gmail', 'Confirm disconnect': 'Yakin putuskan', 'Open': 'Buka', 'Connected': 'Terhubung', 'Open this link and sign in with the Google account to connect:': 'Buka link ini dan masuk dengan akun Google yang mau dihubungkan:', 'Waiting for the sign in to finish': 'Menunggu proses masuk selesai', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': 'Bikin link OAuth Gmail, buka, masuk, dan panel otomatis cek hasilnya.', 'The Gmail connection was removed': 'Koneksi Gmail sudah dilepas', 'Remove this Gmail from the Today account?': 'Hapus Gmail ini dari akun Today?',
+ 'Direct': 'Langsung', 'Accounts': 'Akun Gmail', 'Loading': 'Memuat', 'Gmail slots used': 'slot Gmail dipakai', 'Press List Gmail accounts': 'Tekan List Gmail accounts dulu', 'List Gmail straight from the Today connector api, no model prompt': 'List Gmail langsung dari connector api Today, tanpa prompt model', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': 'Jawaban datang langsung dari connector endpoint, jadi instan dan tidak pernah dikarang.',
       'Search and read Gmail through the connected Today account': 'Cari dan baca Gmail lewat akun Today yang terhubung',
       'Connect the one Today account used for Gmail': 'Hubungkan satu akun Today yang dipakai untuk Gmail',
       'REST endpoints with runnable examples': 'Endpoint REST dengan contoh yang bisa dijalankan',
@@ -65,11 +67,25 @@ const I18N = (() => {
       'Runtime config': 'Konfigurasi runtime',
       About: 'Tentang', 'Today build': 'Build Today', 'Today version': 'Versi Today',
       'Reconnect account': 'Sambungkan ulang akun', 'Tunnel link copied': 'Tautan tunnel tersalin',
+      'API key required': 'API key diperlukan',
+      'Enter the api_key from config.json to unlock this panel.': 'Masukkan api_key dari config.json untuk membuka panel ini.',
+      'API key': 'API key',
+      'Paste your api_key': 'Tempel api_key kamu',
+      'Show key': 'Tampilkan kunci',
+      'Hide key': 'Sembunyikan kunci',
+      Unlock: 'Buka',
+      'Stored only in this browser. Read it from config.json.': 'Hanya disimpan di browser ini. Ambil dari config.json.',
+      'API key is required': 'API key wajib diisi',
+      'Connected Gmail account': 'Akun Gmail terhubung',
+      'Connect Gmail to generate a sign in link.': 'Hubungkan Gmail untuk membuat tautan masuk.',
+      'No Gmail accounts connected': 'Belum ada akun Gmail terhubung',
     },
     'zh-CN': {
       'Today Gmail': 'Today Gmail',
       'Mail panel': '邮件面板',
       Mail: '邮件', Account: '账号', Docs: '文档', Logs: '日志', Settings: '设置',
+ 'Connect Gmail account': '连接 Gmail 账号', 'Connect Gmail': '连接 Gmail', 'Disconnect Gmail': '断开 Gmail', 'Confirm disconnect': '确认断开', 'Open': '打开', 'Connected': '已连接', 'Open this link and sign in with the Google account to connect:': '打开此链接并用要连接的 Google 账号登录：', 'Waiting for the sign in to finish': '等待登录完成', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': '生成 Gmail OAuth 链接，打开并登录，面板会自动轮询结果。', 'The Gmail connection was removed': 'Gmail 连接已移除', 'Remove this Gmail from the Today account?': '从 Today 账号移除此 Gmail？',
+ 'Direct': '直连', 'Accounts': 'Gmail 账号', 'Loading': '加载中', 'Gmail slots used': '个 Gmail 名额已用', 'Press List Gmail accounts': '先点击 List Gmail accounts', 'List Gmail straight from the Today connector api, no model prompt': '直接通过 Today connector api 列出 Gmail，不使用模型提示', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': '答案直接来自 connector 端点，即时返回且绝不编造。',
       'Search and read Gmail through the connected Today account': '通过已连接的 Today 账号搜索和阅读 Gmail',
       'Connect the one Today account used for Gmail': '连接用于 Gmail 的那一个 Today 账号',
       'REST endpoints with runnable examples': '带可运行示例的 REST 接口',
@@ -121,11 +137,25 @@ const I18N = (() => {
       'Runtime config': '运行时配置',
       About: '关于', 'Today build': 'Today 构建', 'Today version': 'Today 版本',
       'Reconnect account': '重新连接账号', 'Tunnel link copied': '隧道链接已复制',
+      'API key required': '需要 API 密钥',
+      'Enter the api_key from config.json to unlock this panel.': '输入 config.json 中的 api_key 以解锁此面板。',
+      'API key': 'API 密钥',
+      'Paste your api_key': '粘贴你的 api_key',
+      'Show key': '显示密钥',
+      'Hide key': '隐藏密钥',
+      Unlock: '解锁',
+      'Stored only in this browser. Read it from config.json.': '仅保存在此浏览器中。可从 config.json 查看。',
+      'API key is required': '必须填写 API 密钥',
+      'Connected Gmail account': '已连接的 Gmail 账号',
+      'Connect Gmail to generate a sign in link.': '连接 Gmail 以生成登录链接。',
+      'No Gmail accounts connected': '尚未连接 Gmail 账号',
     },
     'zh-TW': {
       'Today Gmail': 'Today Gmail',
       'Mail panel': '郵件面板',
       Mail: '郵件', Account: '帳號', Docs: '文件', Logs: '日誌', Settings: '設定',
+ 'Connect Gmail account': '連結 Gmail 帳號', 'Connect Gmail': '連結 Gmail', 'Disconnect Gmail': '中斷 Gmail', 'Confirm disconnect': '確認中斷', 'Open': '開啟', 'Connected': '已連結', 'Open this link and sign in with the Google account to connect:': '開啟此連結並用要連結的 Google 帳號登入：', 'Waiting for the sign in to finish': '等待登入完成', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': '產生 Gmail OAuth 連結，開啟並登入，面板會自動輪詢結果。', 'The Gmail connection was removed': 'Gmail 連結已移除', 'Remove this Gmail from the Today account?': '從 Today 帳號移除此 Gmail？',
+ 'Direct': '直連', 'Accounts': 'Gmail 帳號', 'Loading': '載入中', 'Gmail slots used': '個 Gmail 名額已用', 'Press List Gmail accounts': '先按 List Gmail accounts', 'List Gmail straight from the Today connector api, no model prompt': '直接透過 Today connector api 列出 Gmail，不使用模型提示', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': '答案直接來自 connector 端點，即時回傳且絕不編造。',
       'Search and read Gmail through the connected Today account': '透過已連線的 Today 帳號搜尋與閱讀 Gmail',
       'Connect the one Today account used for Gmail': '連線用於 Gmail 的那一個 Today 帳號',
       'REST endpoints with runnable examples': '附可執行範例的 REST 端點',
@@ -177,11 +207,25 @@ const I18N = (() => {
       'Runtime config': '執行環境設定',
       About: '關於', 'Today build': 'Today 构建', 'Today version': 'Today 版本',
       'Reconnect account': '重新連線帳號', 'Tunnel link copied': '通道連結已複製',
+      'API key required': '需要 API 金鑰',
+      'Enter the api_key from config.json to unlock this panel.': '輸入 config.json 中的 api_key 以解鎖此面板。',
+      'API key': 'API 金鑰',
+      'Paste your api_key': '貼上你的 api_key',
+      'Show key': '顯示金鑰',
+      'Hide key': '隱藏金鑰',
+      Unlock: '解鎖',
+      'Stored only in this browser. Read it from config.json.': '僅儲存在此瀏覽器中。可從 config.json 查看。',
+      'API key is required': '必須填寫 API 金鑰',
+      'Connected Gmail account': '已連接的 Gmail 帳號',
+      'Connect Gmail to generate a sign in link.': '連接 Gmail 以產生登入連結。',
+      'No Gmail accounts connected': '尚未連接 Gmail 帳號',
     },
     'pt-BR': {
       'Today Gmail': 'Today Gmail',
       'Mail panel': 'Painel de e-mails',
       Mail: 'E-mails', Account: 'Conta', Docs: 'Documentação', Logs: 'Registros', Settings: 'Configurações',
+ 'Connect Gmail account': 'Conectar conta Gmail', 'Connect Gmail': 'Conectar Gmail', 'Disconnect Gmail': 'Desconectar Gmail', 'Confirm disconnect': 'Confirmar desconexão', 'Open': 'Abrir', 'Connected': 'Conectado', 'Open this link and sign in with the Google account to connect:': 'Abra este link e entre com a conta Google para conectar:', 'Waiting for the sign in to finish': 'Aguardando o fim do login', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': 'Gera um link OAuth do Gmail, abra, entre, e o painel consulta o resultado automaticamente.', 'The Gmail connection was removed': 'A conexão Gmail foi removida', 'Remove this Gmail from the Today account?': 'Remover este Gmail da conta Today?',
+ 'Direct': 'Direto', 'Accounts': 'Contas Gmail', 'Loading': 'Carregando', 'Gmail slots used': 'vagas Gmail usadas', 'Press List Gmail accounts': 'Pressione List Gmail accounts primeiro', 'List Gmail straight from the Today connector api, no model prompt': 'Lista Gmail direto da connector api do Today, sem prompt de modelo', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': 'A resposta vem direto do connector endpoint, instantânea e nunca inventada.',
       'Search and read Gmail through the connected Today account': 'Pesquise e leia o Gmail pela conta Today conectada',
       'Connect the one Today account used for Gmail': 'Conecte a única conta Today usada para o Gmail',
       'REST endpoints with runnable examples': 'Endpoints REST com exemplos executáveis',
@@ -233,11 +277,25 @@ const I18N = (() => {
       'Runtime config': 'Configuração do runtime',
       About: 'Sobre', 'Today build': 'Build do Today', 'Today version': 'Versão do Today',
       'Reconnect account': 'Reconectar conta', 'Tunnel link copied': 'Link do túnel copiado',
+      'API key required': 'Chave de API necessária',
+      'Enter the api_key from config.json to unlock this panel.': 'Digite a api_key do config.json para desbloquear este painel.',
+      'API key': 'Chave de API',
+      'Paste your api_key': 'Cole sua api_key',
+      'Show key': 'Mostrar chave',
+      'Hide key': 'Ocultar chave',
+      Unlock: 'Desbloquear',
+      'Stored only in this browser. Read it from config.json.': 'Salva apenas neste navegador. Veja em config.json.',
+      'API key is required': 'A chave de API é obrigatória',
+      'Connected Gmail account': 'Conta Gmail conectada',
+      'Connect Gmail to generate a sign in link.': 'Conecte o Gmail para gerar um link de acesso.',
+      'No Gmail accounts connected': 'Nenhuma conta Gmail conectada',
     },
     ja: {
       'Today Gmail': 'Today Gmail',
       'Mail panel': 'メールパネル',
       Mail: 'メール', Account: 'アカウント', Docs: 'ドキュメント', Logs: 'ログ', Settings: '設定',
+ 'Connect Gmail account': 'Gmail アカウントを接続', 'Connect Gmail': 'Gmail を接続', 'Disconnect Gmail': 'Gmail を切断', 'Confirm disconnect': '切断を確認', 'Open': '開く', 'Connected': '接続済み', 'Open this link and sign in with the Google account to connect:': 'このリンクを開き、接続する Google アカウントでサインインしてください：', 'Waiting for the sign in to finish': 'サインインの完了を待っています', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': 'Gmail OAuth リンクを作成し、開いてサインインすると、パネルが自動で結果を確認します。', 'The Gmail connection was removed': 'Gmail 接続を解除しました', 'Remove this Gmail from the Today account?': 'この Gmail を Today アカウントから削除しますか？',
+ 'Direct': 'ダイレクト', 'Accounts': 'Gmail アカウント', 'Loading': '読み込み中', 'Gmail slots used': '個の Gmail スロットを使用中', 'Press List Gmail accounts': '先に List Gmail accounts を押してください', 'List Gmail straight from the Today connector api, no model prompt': 'Today connector api から直接 Gmail を一覧取得、モデル プロンプト不要', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': '回答は connector エンドポイントから直接届くため、即時かつ決して捏造されません。',
       'Search and read Gmail through the connected Today account': '接続済みの Today アカウントで Gmail を検索・閲覧します',
       'Connect the one Today account used for Gmail': 'Gmail 用に使う 1 つの Today アカウントを接続します',
       'REST endpoints with runnable examples': '実行できる例付きの REST エンドポイント',
@@ -289,11 +347,25 @@ const I18N = (() => {
       'Runtime config': 'ランタイム設定',
       About: '情報', 'Today build': 'Today ビルド', 'Today version': 'Today バージョン',
       'Reconnect account': 'アカウントを再接続', 'Tunnel link copied': 'トンネルリンクをコピーしました',
+      'API key required': 'API キーが必要です',
+      'Enter the api_key from config.json to unlock this panel.': 'このパネルを開くには config.json の api_key を入力してください。',
+      'API key': 'API キー',
+      'Paste your api_key': 'api_key を貼り付け',
+      'Show key': 'キーを表示',
+      'Hide key': 'キーを隠す',
+      Unlock: 'ロック解除',
+      'Stored only in this browser. Read it from config.json.': 'このブラウザにのみ保存されます。config.json から確認できます。',
+      'API key is required': 'API キーを入力してください',
+      'Connected Gmail account': '接続済み Gmail アカウント',
+      'Connect Gmail to generate a sign in link.': 'Gmail を接続するとサインインリンクが生成されます。',
+      'No Gmail accounts connected': '接続済みの Gmail アカウントはありません',
     },
     ko: {
       'Today Gmail': 'Today Gmail',
       'Mail panel': '메일 패널',
       Mail: '메일', Account: '계정', Docs: '문서', Logs: '로그', Settings: '설정',
+ 'Connect Gmail account': 'Gmail 계정 연결', 'Connect Gmail': 'Gmail 연결', 'Disconnect Gmail': 'Gmail 연결 해제', 'Confirm disconnect': '연결 해제 확인', 'Open': '열기', 'Connected': '연결됨', 'Open this link and sign in with the Google account to connect:': '이 링크를 열고 연결할 Google 계정으로 로그인하세요:', 'Waiting for the sign in to finish': '로그인 완료를 기다리는 중', 'Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.': 'Gmail OAuth 링크를 만들고 열어 로그인하면 패널이 자동으로 결과를 확인합니다.', 'The Gmail connection was removed': 'Gmail 연결이 제거되었습니다', 'Remove this Gmail from the Today account?': '이 Gmail을 Today 계정에서 제거할까요?',
+ 'Direct': '다이렉트', 'Accounts': 'Gmail 계정', 'Loading': '불러오는 중', 'Gmail slots used': '개의 Gmail 슬롯 사용 중', 'Press List Gmail accounts': '먼저 List Gmail accounts를 누르세요', 'List Gmail straight from the Today connector api, no model prompt': 'Today connector api에서 Gmail을 바로 나열, 모델 프롬프트 없음', 'The answer comes straight from the connector endpoint, so it is instant and never invented.': '답변이 connector 엔드포인트에서 바로 오므로 즉시이며 절대 날조되지 않습니다.',
       'Search and read Gmail through the connected Today account': '연결된 Today 계정으로 Gmail을 검색하고 읽습니다',
       'Connect the one Today account used for Gmail': 'Gmail에 쓰이는 하나의 Today 계정을 연결합니다',
       'REST endpoints with runnable examples': '실행 가능한 예제가 있는 REST 엔드포인트',
@@ -345,6 +417,18 @@ const I18N = (() => {
       'Runtime config': '런타임 설정',
       About: '정보', 'Today build': 'Today 빌드', 'Today version': 'Today 버전',
       'Reconnect account': '계정 다시 연결', 'Tunnel link copied': '터널 링크가 복사되었습니다',
+      'API key required': 'API 키가 필요합니다',
+      'Enter the api_key from config.json to unlock this panel.': '이 패널을 열려면 config.json의 api_key를 입력하세요.',
+      'API key': 'API 키',
+      'Paste your api_key': 'api_key 붙여넣기',
+      'Show key': '키 표시',
+      'Hide key': '키 숨기기',
+      Unlock: '잠금 해제',
+      'Stored only in this browser. Read it from config.json.': '이 브라우저에만 저장됩니다. config.json에서 확인하세요.',
+      'API key is required': 'API 키를 입력해야 합니다',
+      'Connected Gmail account': '연결된 Gmail 계정',
+      'Connect Gmail to generate a sign in link.': 'Gmail을 연결하면 로그인 링크가 생성됩니다.',
+      'No Gmail accounts connected': '연결된 Gmail 계정이 없습니다',
     },
   };
 
@@ -390,6 +474,7 @@ const I18N = (() => {
   const ATTRS = ['placeholder', 'title', 'aria-label'];
   let lang = 'en';
   let observer = null;
+  let queued = false;
 
   function translate(text) {
     if (lang === 'en') return text;
@@ -429,33 +514,38 @@ const I18N = (() => {
     });
   }
 
+  function observe() {
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ATTRS,
+    });
+  }
+
   function apply() {
     if (!document.body) return;
+    queued = false;
     if (observer) observer.disconnect();
     walk(document.body);
-    if (observer) {
-      observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ATTRS,
-      });
-    }
+    if (observer && lang !== 'en') observe();
+  }
+
+  function flush() {
+    queued = false;
+    if (!observer) return;
+    observer.disconnect();
+    walk(document.body);
+    if (lang !== 'en') observe();
   }
 
   function start() {
     if (observer) return;
     observer = new MutationObserver(() => {
-      observer.disconnect();
-      walk(document.body);
-      observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ATTRS,
-      });
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(flush);
     });
     apply();
   }
