@@ -120,8 +120,10 @@ impl AppState {
             .map_err(|err| AppError::json(format!("the list request is not valid: {}", err)))?;
         let query = raw.normalized();
         let key = format!("list:{}", query.cache_key());
-        if let Some(hit) = self.cache.lock().unwrap().get(&key) {
-            return Ok(hit);
+        if query.fresh != Some(true) {
+            if let Some(hit) = self.cache.lock().unwrap().get(&key) {
+                return Ok(hit);
+            }
         }
         self.client
             .ensure_selected(&account, &self.current_model())
@@ -157,6 +159,7 @@ impl AppState {
                 to: Some(message.to.clone()).filter(|item| !item.is_empty()),
                 subject: Some(message.subject.clone()).filter(|item| !item.is_empty()),
                 date: Some(message.date.clone()).filter(|item| !item.is_empty()),
+                fresh: None,
             };
             self.index.lock().unwrap().insert(message.id.clone(), entry);
         }
@@ -192,8 +195,10 @@ impl AppState {
             )));
         }
         let key = format!("get:{}", resolved.cache_key());
-        if let Some(hit) = self.cache.lock().unwrap().get(&key) {
-            return Ok(hit);
+        if raw.fresh != Some(true) {
+            if let Some(hit) = self.cache.lock().unwrap().get(&key) {
+                return Ok(hit);
+            }
         }
         self.client
             .ensure_selected(&account, &self.current_model())

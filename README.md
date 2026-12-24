@@ -335,7 +335,7 @@ Messages between a chosen sender and a chosen recipient are listed with the subj
 A single email can be fetched either by its id from a previous list, or directly by its sender, recipient, subject, and date. The full body is returned, together with the extracted `otp` code (or `null`) and `urls` list.
 
 ### Response Caching
-A list answer is cached for a configurable number of seconds, and a single message answer is cached separately for longer, so the same question asked twice in a short window does not need a second chat turn.
+A list answer is cached for a configurable number of seconds, and a single message answer is cached separately for longer, so the same question asked twice in a short window does not need a second chat turn. Send `"fresh": true` on a mail request to bypass the cache when polling for a one time code. Mail routes are rate limited per key identity (`server.mail_rate_limit_per_minute`, default 60, full and readonly counted separately, zero disables it), so a leaked key cannot spam Today prompts and burn the account quota.
 
 ### Model Selection
 The model used for every mail prompt can be read and changed through the API or the panel, and the chosen model is remembered across restarts.

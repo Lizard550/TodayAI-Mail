@@ -59,7 +59,7 @@ Every route answers with:
 | 400 | the body is not parseable or misses a required field |
 | 401 | the `X-API-Key` header is missing or wrong |
 | 403 | the readonly api key was used on a route it cannot reach |
-| 429 | login code or verify attempts for one email exceeded the per minute limit (5 code sends, 10 verify tries) |
+| 429 | a per minute limit was exceeded: login code or verify attempts for one email (5 code sends, 10 verify tries), or mail requests beyond `server.mail_rate_limit_per_minute` for one key identity (full and readonly counted separately, default 60, zero disables the mail limit) |
 | 502 | the Today upstream failed, refused or timed out |
 
 ## Health
@@ -115,8 +115,11 @@ An empty object body `{}` lists every Gmail account connected to the Today accou
 { "ok": true, "gmail_accounts": ["you@gmail.com", "other@gmail.com"] }
 ```
 
-There is no limit on this route. The reply is cached for
-`mail.list_cache_seconds`.
+The reply is cached for `mail.list_cache_seconds`. Send `"fresh": true`
+in the body to bypass the cache, ask Today again, and refresh the cache.
+Use fresh when polling for a one time code, where a cached reply can be
+stale. The same fresh field works on the inbox and get routes. Mail
+routes are rate limited per key identity, see the 429 row above.
 
 ### POST /api/mail/inbox
 
@@ -155,7 +158,11 @@ login, or one time code exactly as written in the subject or snippet (4 to
 empty array. If there are fewer emails than the limit, all of them are
 returned. When nothing matches the reply is
 `{ "ok": true, "messages": [] }`. The same `otp` and `urls` fields are
-returned by `POST /api/mail/list` when it lists messages.
+returned by `POST /api/mail/list` when it lists messages. The `date`
+field is normalized to ISO 8601 when the source date parses with
+confidence (timezone aware input keeps its offset, a naive date and time
+becomes ISO local time with no offset); anything unrecognized is
+returned exactly as written, so date is not guaranteed to be ISO.
 
 ### POST /api/mail/get
 
@@ -191,7 +198,8 @@ are validated locally against the returned text, so a code or URL invented by
 the model is dropped instead of returned.
 `id` is optional and only exists for automation: copy it from an inbox reply.
 Locating an email needs at least one of `id`, `from` or `subject`. The full
-email is cached for `mail.detail_cache_seconds`.
+email is cached for `mail.detail_cache_seconds`; send `"fresh": true` to
+bypass that cache when the email carries a one time code.
 
 ## Models
 

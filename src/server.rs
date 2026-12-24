@@ -186,13 +186,26 @@ async fn require_api_key(
         &state.cfg.server.readonly_api_key,
         provided,
     );
-    let response = match identity {
-        KeyIdentity::Full => next.run(request).await,
-        KeyIdentity::Readonly if readonly_allowed(&method, &path) => next.run(request).await,
-        KeyIdentity::Readonly => forbidden(),
-        KeyIdentity::Rejected => fail(AppError::auth(String::from(
-            "a valid X-API-Key header is required",
-        ))),
+    let mail_limited = path.starts_with("/api/mail/")
+        && identity != KeyIdentity::Rejected
+        && (identity == KeyIdentity::Full || readonly_allowed(&method, &path))
+        && mail_rate_limited(
+            identity.label(),
+            state.cfg.server.mail_rate_limit_per_minute as usize,
+        );
+    let response = if mail_limited {
+        mail_too_many_requests()
+    } else {
+        match identity {
+            KeyIdentity::Full => next.run(request).await,
+            KeyIdentity::Readonly if readonly_allowed(&method, &path) => {
+                next.run(request).await
+            }
+            KeyIdentity::Readonly => forbidden(),
+            KeyIdentity::Rejected => fail(AppError::auth(String::from(
+                "a valid X-API-Key header is required",
+            ))),
+        }
     };
     crate::support::audit::record(
         &ip,
@@ -225,6 +238,41 @@ fn login_rate_limited(route: &str, email: &str, max: usize) -> bool {
     }
     entry.push(now);
     false
+}
+
+/// Sliding window limit for the mail routes, counted per key identity so
+/// a leaked key cannot spam Today prompts and burn the account quota.
+/// Full and readonly keys have separate windows. A limit of zero in
+/// config disables it. Runs after the api key check, so unauthenticated
+/// traffic never reaches it.
+fn mail_rate_limited(identity: &str, max: usize) -> bool {
+    if max == 0 {
+        return false;
+    }
+    static HITS: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+    let hits = HITS.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    let mut map = match hits.lock() {
+        Ok(map) => map,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let entry = map.entry(identity.to_string()).or_default();
+    entry.retain(|at| now.duration_since(*at) < window);
+    if entry.len() >= max {
+        return true;
+    }
+    entry.push(now);
+    false
+}
+
+fn mail_too_many_requests() -> Response {
+    let body = json!({
+        "ok": false,
+        "error": "rate_limited",
+        "detail": "too many mail requests for this key, wait a minute and try again"
+    });
+    (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()
 }
 
 fn too_many_requests() -> Response {
@@ -602,6 +650,18 @@ mod tests {
         assert!(login_rate_limited("test-route", email, 3));
         // A different email has its own window.
         assert!(!login_rate_limited("test-route", "other@example.com", 3));
+    }
+
+    #[test]
+    fn mail_rate_limit_trips_per_identity() {
+        for _ in 0..3 {
+            assert!(!mail_rate_limited("test-full", 3));
+        }
+        assert!(mail_rate_limited("test-full", 3));
+        // The readonly identity has its own window.
+        assert!(!mail_rate_limited("test-readonly", 3));
+        // Zero disables the limit.
+        assert!(!mail_rate_limited("test-full", 0));
     }
 
     #[test]

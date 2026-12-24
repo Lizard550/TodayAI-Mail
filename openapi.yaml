@@ -193,7 +193,8 @@ paths:
         With an empty object body this lists every Gmail account
         connected to the Today account. When from or to is given it
         lists messages instead, like the inbox route. Replies are
-        cached for mail.list_cache_seconds.
+        cached for mail.list_cache_seconds. Send fresh true
+        to bypass the cache, for one time codes.
       requestBody:
         required: true
         content:
@@ -223,6 +224,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/UpstreamError'
   /api/mail/inbox:
@@ -231,7 +234,8 @@ paths:
       summary: List messages from a sender in a Gmail inbox
       description: |
         Both from and to are required. Metadata only, newest first.
-        Replies are cached for mail.list_cache_seconds.
+        Replies are cached for mail.list_cache_seconds. Send fresh true
+        to bypass the cache, for one time codes.
       requestBody:
         required: true
         content:
@@ -254,6 +258,10 @@ paths:
                   maximum: 25
                   description: At most this many messages, clamped to 25
                   example: 10
+                fresh:
+                  type: boolean
+                  description: Bypass the reply cache, ask Today again, and refresh the cache. Use for one time codes, where a cached reply can be stale
+                  example: true
       responses:
         '200':
           description: Message metadata, newest first
@@ -265,6 +273,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/UpstreamError'
   /api/mail/get:
@@ -274,7 +284,8 @@ paths:
       description: |
         Locating an email needs at least one of id, from or subject.
         The id is copied from a list or inbox reply. Replies are
-        cached for mail.detail_cache_seconds.
+        cached for mail.detail_cache_seconds. Send fresh true
+        to bypass the cache, for one time codes.
       requestBody:
         required: true
         content:
@@ -297,6 +308,10 @@ paths:
                 date:
                   type: string
                   description: Date string as returned by the inbox route
+                fresh:
+                  type: boolean
+                  description: Bypass the reply cache, ask Today again, and refresh the cache. Use for one time codes, where a cached reply can be stale
+                  example: true
             examples:
               byId:
                 summary: By id from an inbox reply
@@ -331,6 +346,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/UpstreamError'
   /api/models:
@@ -547,8 +564,11 @@ components:
               detail: the readonly api key cannot use this endpoint
     RateLimited:
       description: |
-        Login code or verify attempts for one email exceeded the per
-        minute limit, 5 code sends or 10 verify tries
+        A per minute limit was exceeded: 5 login code sends or 10
+        verify tries for one email, or mail requests beyond
+        server.mail_rate_limit_per_minute for one key identity
+        (full and readonly counted separately, default 60, zero
+        disables the mail limit)
       content:
         application/json:
           schema:
@@ -656,6 +676,10 @@ components:
           minimum: 1
           maximum: 25
           description: At most this many messages, clamped to 25
+        fresh:
+          type: boolean
+          description: Bypass the reply cache, ask Today again, and refresh the cache. Use for one time codes, where a cached reply can be stale
+          example: true
     GmailAccounts:
       type: object
       required: [ok, gmail_accounts]
@@ -682,6 +706,8 @@ components:
           type: string
         date:
           type: string
+          description: Normalized to ISO 8601 when the source date parses with confidence, otherwise the original string as written
+          example: '2026-12-24T17:14:00+08:00'
         snippet:
           type: string
         unread:
@@ -725,6 +751,8 @@ components:
           type: string
         date:
           type: string
+          description: Normalized to ISO 8601 when the source date parses with confidence, otherwise the original string as written
+          example: '2026-12-24T17:14:00+08:00'
         body_text:
           type: string
           description: Complete plain text body

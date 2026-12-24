@@ -14,6 +14,10 @@ pub struct ListQuery {
     pub unread: Option<bool>,
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Bypass the reply cache and ask Today again, then refresh the
+    /// cache. For one time codes, where a cached reply can be stale.
+    #[serde(default)]
+    pub fresh: Option<bool>,
 }
 
 impl ListQuery {
@@ -31,11 +35,16 @@ impl ListQuery {
             since: clean(&self.since),
             unread: self.unread,
             limit: self.limit.map(|value| value.clamp(1, 25)),
+            fresh: self.fresh,
         }
     }
 
     pub fn cache_key(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        // fresh decides whether the cache is read, it is not part of
+        // what is cached, so it stays out of the key.
+        let mut keyed = self.clone();
+        keyed.fresh = None;
+        serde_json::to_string(&keyed).unwrap_or_default()
     }
 }
 
@@ -51,11 +60,17 @@ pub struct GetQuery {
     pub subject: Option<String>,
     #[serde(default)]
     pub date: Option<String>,
+    /// Bypass the reply cache and ask Today again, then refresh the
+    /// cache. For one time codes, where a cached reply can be stale.
+    #[serde(default)]
+    pub fresh: Option<bool>,
 }
 
 impl GetQuery {
     pub fn cache_key(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        let mut keyed = self.clone();
+        keyed.fresh = None;
+        serde_json::to_string(&keyed).unwrap_or_default()
     }
 
     pub fn has_locator(&self) -> bool {
@@ -181,6 +196,7 @@ mod tests {
             since: Some("2026-12-24".to_string()),
             unread: Some(true),
             limit: Some(10),
+            fresh: None,
         };
         let prompt = inbox_prompt(&query);
         assert!(prompt.contains("subject contains \"verify\""));
@@ -188,6 +204,25 @@ mod tests {
         assert!(prompt.contains("Only include unread emails"));
         assert!(prompt.contains("4 to 12 alphanumeric characters"));
         assert!(prompt.contains("\"otp\":null,\"urls\":[]"));
+    }
+
+    #[test]
+    fn fresh_does_not_change_the_cache_key() {
+        let plain = ListQuery {
+            from: Some("sender@example.com".to_string()),
+            to: Some("you@gmail.com".to_string()),
+            ..Default::default()
+        };
+        let mut fresh = plain.clone();
+        fresh.fresh = Some(true);
+        assert_eq!(plain.cache_key(), fresh.cache_key());
+        let plain_get = GetQuery {
+            id: Some("abc".to_string()),
+            ..Default::default()
+        };
+        let mut fresh_get = plain_get.clone();
+        fresh_get.fresh = Some(true);
+        assert_eq!(plain_get.cache_key(), fresh_get.cache_key());
     }
 
     #[test]
