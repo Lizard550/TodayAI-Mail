@@ -4,7 +4,8 @@
   },
   "server": {
     "host": "127.0.0.1",
-    "port": 8787
+    "port": 8787,
+    "api_key": ""
   },
   "mail": {
     "list_cache_seconds": 30,

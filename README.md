@@ -115,7 +115,8 @@ The bot reads `config.json` on startup.
   },
   "server": {
     "host": "127.0.0.1",
-    "port": 8787
+    "port": 8787,
+    "api_key": ""
   },
   "mail": {
     "list_cache_seconds": 30,
@@ -128,6 +129,7 @@ The bot reads `config.json` on startup.
 |---|---|---|
 | `server.host` | `127.0.0.1` | Keep this value to keep the panel local, change only if the panel should bind to all interfaces |
 | `server.port` | `8787` | Port the panel listens on |
+| `server.api_key` | empty | Password required in the `X-API-Key` header on every `/api/*` request; required before a non loopback bind or the tunnel |
 | `mail.list_cache_seconds` | `30` | How long a list or inbox answer is cached before asking Today AI again |
 | `mail.detail_cache_seconds` | `300` | How long a single full email answer is cached |
 | `settings.sleep_seconds` | `3600` | Reserved pacing value, not used by the run loop directly |
@@ -237,7 +239,7 @@ Stop the tunnel with:
 ./run.sh stop tunnel
 ```
 
-Since the panel itself carries no API key, treat the tunnel link as a private link and close the tunnel when it is not needed.
+The tunnel refuses to start until `server.api_key` is set in config.json, because the tunnel link is public and every `/api/*` request must carry that password in an `X-API-Key` header. Still treat the link as private and close the tunnel when it is not needed.
 
 ---
 
@@ -287,7 +289,7 @@ The full reference with every field is in `docs/API.md`.
 
 ## Web Panel
 
-Open http://127.0.0.1:8787 in a browser. The panel has no API key and no password; its only protection is staying on `127.0.0.1` unless a tunnel is deliberately started.
+Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to a password only you know: every `/api/*` request then needs it in an `X-API-Key` header, and the panel asks for it once and remembers it in the browser. With an empty api key the server only binds `127.0.0.1` and the tunnel will not start.
 
 The panel lets you connect or disconnect the Today AI account, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
 

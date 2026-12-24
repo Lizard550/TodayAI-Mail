@@ -21,6 +21,8 @@ impl Default for Settings {
 pub struct ServerCfg {
     pub host: String,
     pub port: u16,
+    #[serde(default)]
+    pub api_key: String,
 }
 
 impl Default for ServerCfg {
@@ -28,6 +30,7 @@ impl Default for ServerCfg {
         ServerCfg {
             host: String::from("127.0.0.1"),
             port: 8787,
+            api_key: String::new(),
         }
     }
 }

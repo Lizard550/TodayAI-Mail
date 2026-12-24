@@ -1,7 +1,22 @@
 const GmailAPI = (() => {
-  async function call(method, path, body) {
+  const KEY_STORE = 'todaygmail_api_key';
+
+  function storedKey() {
+    try { return localStorage.getItem(KEY_STORE) || ''; } catch (_) { return ''; }
+  }
+
+  function saveKey(key) {
+    try {
+      if (key) localStorage.setItem(KEY_STORE, key);
+      else localStorage.removeItem(KEY_STORE);
+    } catch (_) {}
+  }
+
+  async function call(method, path, body, retried) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const apiKey = storedKey();
+    if (apiKey) headers['X-API-Key'] = apiKey;
 
     let res;
     try {
@@ -20,6 +35,14 @@ const GmailAPI = (() => {
     let data = null;
     if (text) {
       try { data = JSON.parse(text); } catch (_) { data = null; }
+    }
+
+    if (res.status === 401 && !retried) {
+      const entered = window.prompt('Enter the api_key from config.json');
+      if (entered) {
+        saveKey(entered.trim());
+        return call(method, path, body, true);
+      }
     }
 
     if (!res.ok || (data && data.ok === false)) {

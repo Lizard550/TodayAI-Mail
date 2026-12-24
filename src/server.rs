@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -18,6 +19,28 @@ use crate::today::session::{save_session, StoredSession};
 pub async fn serve(state: AppState) -> AppResult<()> {
     let host = state.cfg.server.host.clone();
     let port = state.cfg.server.port;
+    if state.cfg.server.api_key.trim().is_empty() && !is_loopback_host(&host) {
+        return Err(AppError::config(format!(
+            "server.host is {} but server.api_key is empty in config.json; set an api_key before binding a non loopback host",
+            host
+        )));
+    }
+    let api = Router::new()
+        .route("/api/session", get(session_status))
+        .route("/api/login/otp", post(login_otp))
+        .route("/api/login/verify", post(login_verify))
+        .route("/api/logout", post(logout))
+        .route("/api/mail/list", post(mail_list))
+        .route("/api/mail/inbox", post(mail_inbox))
+        .route("/api/mail/get", post(mail_get))
+        .route("/api/logs", get(list_logs).delete(clear_logs))
+        .route("/api/settings", get(settings_view))
+        .route("/api/models", get(list_models))
+        .route("/api/model", post(set_model))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_api_key,
+        ));
     let app = Router::new()
         .route("/", get(crate::web::index))
         .route("/assets/css/tokens.css", get(crate::web::tokens))
@@ -30,18 +53,8 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/assets/js/store.js", get(crate::web::js_store))
         .route("/assets/js/components.js", get(crate::web::js_components))
         .route("/assets/js/main.js", get(crate::web::js_main))
-        .route("/api/session", get(session_status))
-        .route("/api/login/otp", post(login_otp))
-        .route("/api/login/verify", post(login_verify))
-        .route("/api/logout", post(logout))
-        .route("/api/mail/list", post(mail_list))
-        .route("/api/mail/inbox", post(mail_inbox))
-        .route("/api/mail/get", post(mail_get))
-        .route("/api/logs", get(list_logs).delete(clear_logs))
-        .route("/api/settings", get(settings_view))
-        .route("/api/models", get(list_models))
-        .route("/api/model", post(set_model))
         .route("/healthz", get(healthz))
+        .merge(api)
         .with_state(state.clone());
     let addr: SocketAddr = format!("{}:{}", host, port)
         .parse()
@@ -57,6 +70,48 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|err| AppError::io(format!("the server stopped with an error: {}", err)))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|addr| addr.is_loopback())
+            .unwrap_or(false)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn require_api_key(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let expected = state.cfg.server.api_key.trim();
+    if expected.is_empty() {
+        return next.run(request).await;
+    }
+    let provided = request
+        .headers()
+        .get("x-api-key")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        next.run(request).await
+    } else {
+        fail(AppError::auth(String::from(
+            "a valid X-API-Key header is required",
+        )))
+    }
 }
 
 async fn shutdown_signal() {
@@ -80,6 +135,7 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": true,
         "connected": state.connected_email().is_some(),
+        "auth_required": !state.cfg.server.api_key.trim().is_empty(),
         "version": env!("CARGO_PKG_VERSION")
     }))
 }
@@ -324,12 +380,16 @@ async fn clear_logs(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn settings_view(State(state): State<AppState>) -> Json<Value> {
+    let mut cfg = (*state.cfg).clone();
+    let api_key_set = !cfg.server.api_key.trim().is_empty();
+    cfg.server.api_key = String::new();
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
         "connected": state.connected_email().is_some(),
         "email": state.connected_email().unwrap_or_default(),
-        "config": *state.cfg,
+        "api_key_set": api_key_set,
+        "config": cfg,
         "tunnel": crate::net::cloudflared::status()
     }))
 }
