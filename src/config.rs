@@ -59,7 +59,6 @@ impl Default for TodayCfg {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MailCfg {
-    pub default_limit: usize,
     pub list_cache_seconds: u64,
     pub detail_cache_seconds: u64,
 }
@@ -67,7 +66,6 @@ pub struct MailCfg {
 impl Default for MailCfg {
     fn default() -> Self {
         MailCfg {
-            default_limit: 10,
             list_cache_seconds: 30,
             detail_cache_seconds: 300,
         }
@@ -122,6 +120,5 @@ mod tests {
         let cfg = Config::default();
         assert_eq!(cfg.settings.sleep_seconds, 3600);
         assert_eq!(cfg.server.port, 8787);
-        assert_eq!(cfg.mail.default_limit, 10);
     }
 }
