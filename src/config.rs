@@ -66,7 +66,7 @@ impl Default for TodayCfg {
             token_audience: String::from("https://api.today.ai"),
             app_version: String::from("1.29.1"),
             app_build: 3428,
-            poll_interval_ms: 1200,
+            poll_interval_ms: 600,
             poll_timeout_seconds: 240,
         }
     }

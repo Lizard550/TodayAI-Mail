@@ -7,7 +7,9 @@ info:
     Every /api route requires the password from server.api_key in
     config.json, sent in the X-API-Key header. An optional
     server.readonly_api_key may be sent instead; it only reaches the
-    read routes (session, mail list, inbox and get, models, settings)
+    read routes (session, mail list, direct accounts, inbox and get,
+    models, settings); connecting or disconnecting a Gmail account
+    through the direct routes stays with the full key
     and gets 403 everywhere else. When api_key is empty the
     server only binds a loopback host and the tunnel refuses to start.
     Mail routes also need a Today AI session connected through the login
@@ -191,10 +193,12 @@ paths:
       summary: List connected Gmail accounts, or list messages
       description: |
         With an empty object body this lists every Gmail account
-        connected to the Today account. When from or to is given it
-        lists messages instead, like the inbox route. Replies are
-        cached for mail.list_cache_seconds. Send fresh true
-        to bypass the cache, for one time codes.
+        connected to the Today account through the direct connector
+        api, with no chat prompt and no reply cache. When from or to
+        is given it lists messages instead, like the inbox route;
+        those message replies are cached for
+        mail.list_cache_seconds. Send fresh true to bypass that
+        cache, for one time codes.
       requestBody:
         required: true
         content:
@@ -228,6 +232,174 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '502':
           $ref: '#/components/responses/UpstreamError'
+  /api/mail/direct/accounts:
+    post:
+      tags: [Mail]
+      summary: List connected Gmail accounts through the connector api
+      description: |
+        Direct connector call, no chat prompt and no reply cache. The
+        readonly key may use this route. Answers the same shape as an
+        empty body mail list call, including the account limits (Today
+        allows at most 5 Gmail accounts per Today account) and one
+        connection entry per linked account. The connectionId of an
+        entry is what the disconnect route takes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Empty object, no fields are read
+            example: {}
+      responses:
+        '200':
+          description: Connected accounts, limits and connections
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GmailAccounts'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/mail/direct/connect:
+    post:
+      tags: [Mail]
+      summary: Start connecting another Gmail account
+      description: |
+        Full key only, the readonly key gets 403. Starts the Today
+        connector OAuth flow and answers the authorization url to open
+        in a browser plus the state value to poll with the status
+        route. Today allows at most 5 Gmail accounts per Today account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Empty object, no fields are read
+            example: {}
+      responses:
+        '200':
+          description: OAuth authorization url and state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, authorization_url, state, expires_in_seconds]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  authorization_url:
+                    type: string
+                    description: Open this url to approve the Gmail connection
+                  state:
+                    type: string
+                    description: Poll the status route with this value
+                  expires_in_seconds:
+                    type: integer
+                    example: 1800
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/mail/direct/connect/status:
+    post:
+      tags: [Mail]
+      summary: Poll a Gmail connect flow
+      description: |
+        Full key only, the readonly key gets 403. Answers the flow
+        status; done is true once the status leaves the pending states.
+        email carries the connected account label once known, and
+        error_code and error_message carry the failure when there is one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state:
+                  type: string
+                  description: The state value from the connect route
+      responses:
+        '200':
+          description: Connect flow status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, status, done, email, error_code, error_message]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  status:
+                    type: string
+                    example: pending
+                  done:
+                    type: boolean
+                  email:
+                    type: string
+                    description: Connected account label, empty until known
+                  error_code:
+                    type: string
+                  error_message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/mail/direct/disconnect:
+    post:
+      tags: [Mail]
+      summary: Disconnect one Gmail account
+      description: |
+        Full key only, the readonly key gets 403. Removes the Gmail
+        connection named by connectionId, copied from a direct
+        accounts reply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [connectionId]
+              properties:
+                connectionId:
+                  type: string
+                  description: Connection id from a direct accounts reply
+      responses:
+        '200':
+          description: Connection removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
   /api/mail/inbox:
     post:
       tags: [Mail]
@@ -252,6 +424,16 @@ paths:
                   type: string
                   description: Whose Gmail inbox is read
                   example: you@gmail.com
+                subject:
+                  type: string
+                  description: Only messages whose subject contains this text
+                since:
+                  type: string
+                  description: Only messages received on or after this date
+                  example: '2026-12-24'
+                unread:
+                  type: boolean
+                  description: True for unread only, false for read only
                 limit:
                   type: integer
                   minimum: 1
@@ -553,7 +735,8 @@ components:
     Forbidden:
       description: |
         The readonly api key was used on a route it cannot reach, such
-        as login, logout, model changes, logs or the audit trail
+        as login, logout, Gmail connect or disconnect, model changes,
+        logs or the audit trail
       content:
         application/json:
           schema:
@@ -682,7 +865,7 @@ components:
           example: true
     GmailAccounts:
       type: object
-      required: [ok, gmail_accounts]
+      required: [ok, gmail_accounts, limits, connections]
       properties:
         ok:
           type: boolean
@@ -692,6 +875,38 @@ components:
           items:
             type: string
             format: email
+        limits:
+          type: object
+          description: Gmail account limits reported by Today, at most 5 Gmail accounts per Today account
+          required: [max_google_accounts, current_google_accounts]
+          properties:
+            max_google_accounts:
+              type: integer
+              nullable: true
+              example: 5
+            current_google_accounts:
+              type: integer
+              nullable: true
+              example: 2
+        connections:
+          type: array
+          description: One entry per linked Gmail account
+          items:
+            type: object
+            required: [email, connectionId, provider, status, connectedAt]
+            properties:
+              email:
+                type: string
+                format: email
+              connectionId:
+                type: string
+                description: Pass this to the disconnect route
+              provider:
+                type: string
+              status:
+                type: string
+              connectedAt:
+                type: string
     MailMeta:
       type: object
       required: [id, from, to, subject, date, snippet, unread, otp, urls]
@@ -840,7 +1055,7 @@ components:
               format: int64
         server:
           type: object
-          required: [host, port, api_key, readonly_api_key]
+          required: [host, port, api_key, readonly_api_key, mail_rate_limit_per_minute]
           properties:
             host:
               type: string
@@ -856,6 +1071,11 @@ components:
               type: string
               description: Always redacted to an empty string in this response
               example: ''
+            mail_rate_limit_per_minute:
+              type: integer
+              format: int64
+              description: Mail requests allowed per minute per key identity, full and readonly counted separately, zero disables the limit
+              example: 60
         today:
           type: object
           required: [web_origin, api_origin, token_audience, app_version, app_build, poll_interval_ms, poll_timeout_seconds]

@@ -12,6 +12,16 @@ const GmailAPI = (() => {
     } catch (_) {}
   }
 
+  let cancelAt = 0;
+
+  function authError() {
+    const label = window.I18N ? I18N.t('API key is required') : 'API key is required';
+    const err = new Error(label);
+    err.status = 401;
+    err.code = 'auth';
+    return err;
+  }
+
   async function call(method, path, body, retried) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -38,12 +48,22 @@ const GmailAPI = (() => {
     }
 
     if (res.status === 401 && !retried) {
-      const entered = window.prompt('Enter the api_key from config.json');
+      if (Date.now() - cancelAt < 1200) throw authError();
+      let entered = '';
+      if (window.UI && typeof window.UI.askApiKey === 'function') {
+        entered = await window.UI.askApiKey();
+      } else {
+        entered = window.prompt('Enter the api_key from config.json') || '';
+      }
       if (entered) {
-        saveKey(entered.trim());
+        saveKey(String(entered).trim());
+        cancelAt = 0;
         return call(method, path, body, true);
       }
+      cancelAt = Date.now();
+      throw authError();
     }
+    if (res.status === 401 && retried) saveKey('');
 
     if (!res.ok || (data && data.ok === false)) {
       const message =
@@ -54,6 +74,7 @@ const GmailAPI = (() => {
       throw err;
     }
 
+    cancelAt = 0;
     return data;
   }
 
@@ -75,6 +96,25 @@ const GmailAPI = (() => {
 
   function mailList(body) {
     return call('POST', '/api/mail/list', body);
+  }
+
+  function mailDirectAccounts() {
+    return call('POST', '/api/mail/direct/accounts', {});
+  }
+
+  function mailDirectConnect() {
+    return call('POST', '/api/mail/direct/connect', {});
+  }
+
+  function mailDirectConnectStatus(state) {
+    return call('POST', '/api/mail/direct/connect/status', { state });
+  }
+
+  function mailDirectDisconnect(connectionId, email) {
+    const payload = {};
+    if (connectionId) payload.connectionId = connectionId;
+    if (email) payload.email = email;
+    return call('POST', '/api/mail/direct/disconnect', payload);
   }
 
   function mailGet(id) {
@@ -108,7 +148,8 @@ const GmailAPI = (() => {
 
   return {
     call, session, sendOtp, verifyOtp, logout,
-    mailList, mailGet, listLogs, clearLogs,
+    mailList, mailDirectAccounts, mailDirectConnect, mailDirectConnectStatus,
+    mailDirectDisconnect, mailGet, listLogs, clearLogs,
     settings, listModels, setModel, runSample,
   };
 })();

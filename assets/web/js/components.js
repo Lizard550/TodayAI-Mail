@@ -1,6 +1,7 @@
 const UI = (() => {
   const ICONS = {
     mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.6"/><path d="M4.4 7.4 12 13l7.6-5.6"/>',
+    bolt2: '<path d="M13.2 3 5.5 13.8h4.9L10 21l7.6-10.9h-4.8L13.2 3z"/><path d="M18.5 3.5v3M20 5h-3"/>',
     user: '<circle cx="12" cy="8.4" r="3.6"/><path d="M4.8 20c1.4-3.6 4-5.4 7.2-5.4s5.8 1.8 7.2 5.4"/>',
     code: '<path d="M9.2 7.4 4.6 12l4.6 4.6M14.8 7.4 19.4 12l-4.6 4.6"/>',
     clock: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.6V12l3 1.9"/>',
@@ -15,12 +16,10 @@ const UI = (() => {
     shield: '<path d="M12 3.2 19 6v5.4c0 4.5-2.9 7.9-7 9.4-4.1-1.5-7-4.9-7-9.4V6l7-2.8z"/>',
     search: '<circle cx="11" cy="11" r="6.2"/><path d="M19.8 19.8 15.7 15.7"/>',
     lock: '<rect x="5" y="10.2" width="14" height="9.8" rx="2.4"/><path d="M8.4 10.2V7.6a3.6 3.6 0 1 1 7.2 0v2.6"/>',
+    eye: '<path d="M2.6 12S6.1 5.8 12 5.8 21.4 12 21.4 12 17.9 18.2 12 18.2 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.9"/>',
+    eyeOff: '<path d="M4 4l16 16"/><path d="M9.9 6.3A9.8 9.8 0 0 1 12 5.8c5.9 0 9.4 6.2 9.4 6.2a16.4 16.4 0 0 1-2.7 3.5M6.2 7.9A16.2 16.2 0 0 0 2.6 12s3.5 6.2 9.4 6.2c1 0 1.9-.2 2.8-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     alert: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v4.9M12 16.1h.01"/>',
-    activity: '<path d="M3 12.5h3.8L9.3 6l4.2 12 2.2-5.5H21"/>',
-    gauge: '<path d="M4.2 17.4a8.4 8.4 0 1 1 15.6 0"/><path d="M12 13.4 15.6 9.8"/>',
-    paperclip: '<path d="M20.6 11.9 12 20.5a5.7 5.7 0 0 1-8-8l8.2-8.2a3.8 3.8 0 1 1 5.4 5.4l-8.2 8.2a1.9 1.9 0 0 1-2.7-2.7l7.6-7.6"/>',
     chevron: '<path d="M6.8 9.6 12 14.8l5.2-5.2"/>',
-    external: '<path d="M13.6 4.8h5.6v5.6"/><path d="M19.2 4.8 11.4 12.6"/><path d="M17.6 13.8v4.4a1.8 1.8 0 0 1-1.8 1.8H6.6a1.8 1.8 0 0 1-1.8-1.8V9a1.8 1.8 0 0 1 1.8-1.8h4.4"/>',
   };
 
   function icon(name, cls) {
@@ -57,23 +56,41 @@ const UI = (() => {
   }
 
   let openCount = 0;
+  let modalSeq = 0;
+
+  function lockScroll(on) {
+    const root = document.documentElement;
+    if (on) {
+      const gap = window.innerWidth - root.clientWidth;
+      const stable = !!(window.CSS && CSS.supports && CSS.supports('scrollbar-gutter', 'stable'));
+      root.style.setProperty('--sbw', (!stable && gap > 0 ? gap : 0) + 'px');
+      root.classList.add('is-locked');
+      document.body.classList.add('is-locked');
+    } else {
+      root.classList.remove('is-locked');
+      document.body.classList.remove('is-locked');
+      root.style.removeProperty('--sbw');
+    }
+  }
 
   function modal(opts) {
     const scrim = document.createElement('div');
     scrim.className = 'scrim';
 
+    const titleId = 'modal-title-' + (++modalSeq);
+
     const box = document.createElement('div');
-    box.className = 'modal lg lg-pop';
+    box.className = 'modal lg-pop';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-labelledby', 'modal-title');
+    box.setAttribute('aria-labelledby', titleId);
     box.setAttribute('tabindex', '-1');
     if (opts.width) box.style.maxWidth = opts.width + 'px';
 
     const head = document.createElement('div');
     head.className = 'modal-head';
     head.innerHTML =
-      '<h2 id="modal-title">' + esc(opts.title) + '</h2>' +
+      '<h2 id="' + titleId + '">' + esc(opts.title) + '</h2>' +
       (opts.sub ? '<p>' + esc(opts.sub) + '</p>' : '');
     box.appendChild(head);
 
@@ -95,7 +112,7 @@ const UI = (() => {
     document.body.appendChild(scrim);
 
     openCount += 1;
-    document.body.classList.add('is-locked');
+    lockScroll(true);
 
     const previous = document.activeElement;
     let closed = false;
@@ -137,13 +154,13 @@ const UI = (() => {
         openCount -= 1;
         if (openCount <= 0) {
           openCount = 0;
-          document.body.classList.remove('is-locked');
+          lockScroll(false);
         }
         if (opts.onClose) opts.onClose();
         if (previous && previous.focus) {
-          try { previous.focus(); } catch (_) {}
+          try { previous.focus({ preventScroll: true }); } catch (_) {}
         }
-      }, 240);
+      }, 220);
     }
 
     document.addEventListener('keydown', onKey, true);
@@ -156,7 +173,7 @@ const UI = (() => {
 
     requestAnimationFrame(() => {
       let target = box.querySelector('input:not([type="hidden"]),select,textarea');
-      if (!target) target = box.querySelector('.modal-foot .btn-primary,.modal-foot .btn-danger');
+      if (!target) target = box.querySelector('.modal-foot .btn-primary,.modal-foot .btn-confirm');
       (target || box).focus();
     });
 
@@ -169,10 +186,10 @@ const UI = (() => {
       const m = modal({
         title: opts.title,
         sub: opts.body,
-        width: 396,
+        width: 400,
         footer:
-          '<button class="btn" data-close>' + esc(I18N.t('Cancel')) + '</button>' +
-          '<button class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-yes>' +
+          '<button class="btn btn-ghost" data-close>' + esc(I18N.t('Cancel')) + '</button>' +
+          '<button class="btn ' + (opts.danger ? 'btn-confirm' : 'btn-primary') + '" data-yes>' +
           esc(opts.confirmText || I18N.t('Done')) + '</button>',
         onClose: () => {
           if (!settled) { settled = true; resolve(false); }
@@ -182,6 +199,83 @@ const UI = (() => {
         settled = true;
         m.close();
         resolve(true);
+      });
+    });
+  }
+
+  function askApiKey() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const m = modal({
+        title: I18N.t('API key required'),
+        sub: I18N.t('Enter the api_key from config.json to unlock this panel.'),
+        width: 430,
+        content:
+          '<div class="key-card">' +
+            '<span class="key-ico">' + icon('lock') + '</span>' +
+            '<p>' + esc(I18N.t('Stored only in this browser. Read it from config.json.')) + '</p>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="f-apikey">' + esc(I18N.t('API key')) + '</label>' +
+            '<div class="pw">' +
+              '<input class="input" id="f-apikey" type="password" placeholder="' +
+                esc(I18N.t('Paste your api_key')) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+              '<button class="pw-eye" type="button" data-eye aria-label="' +
+                esc(I18N.t('Show key')) + '" aria-pressed="false">' + icon('eye') + '</button>' +
+            '</div>' +
+            '<span class="field-hint" id="f-apikey-hint"></span>' +
+          '</div>',
+        footer:
+          '<button class="btn btn-ghost" data-close>' + esc(I18N.t('Cancel')) + '</button>' +
+          '<button class="btn btn-primary" data-save>' + esc(I18N.t('Unlock')) + '</button>',
+        onClose: () => finish(null),
+      });
+
+      const input = m.el.querySelector('#f-apikey');
+      const eye = m.el.querySelector('[data-eye]');
+      const hint = m.el.querySelector('#f-apikey-hint');
+      const save = m.el.querySelector('[data-save]');
+
+      eye.addEventListener('click', () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        eye.innerHTML = icon(show ? 'eyeOff' : 'eye');
+        eye.setAttribute('aria-label', I18N.t(show ? 'Hide key' : 'Show key'));
+        eye.setAttribute('aria-pressed', String(show));
+        input.focus();
+      });
+
+      const clearBad = () => {
+        hint.textContent = '';
+        hint.classList.remove('bad');
+        input.classList.remove('is-bad');
+      };
+
+      const submit = () => {
+        const value = input.value.trim();
+        if (!value) {
+          hint.textContent = I18N.t('API key is required');
+          hint.classList.add('bad');
+          input.classList.add('is-bad');
+          input.focus();
+          return;
+        }
+        finish(value);
+        m.close();
+      };
+
+      save.addEventListener('click', submit);
+      input.addEventListener('input', clearBad);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submit();
+        }
       });
     });
   }
@@ -196,7 +290,10 @@ const UI = (() => {
   }
 
   function closeSel() {
-    if (selMenu) { selMenu.remove(); selMenu = null; }
+    if (selMenu) {
+      selMenu.remove();
+      selMenu = null;
+    }
     if (selAnchor) {
       selAnchor.setAttribute('aria-expanded', 'false');
       selAnchor = null;
@@ -217,7 +314,13 @@ const UI = (() => {
     if (!selMenu) return;
     const opts = Array.prototype.slice.call(selMenu.querySelectorAll('[data-i]'));
     const at = opts.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.stopPropagation(); closeSel(); return; }
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      const anchor = selAnchor;
+      closeSel();
+      if (anchor) anchor.focus({ preventScroll: true });
+      return;
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const next = e.key === 'ArrowDown'
@@ -228,6 +331,10 @@ const UI = (() => {
   }
 
   function openSel(btn) {
+    if (selAnchor === btn && selMenu) {
+      closeSel();
+      return;
+    }
     const wrap = btn.closest('.sel');
     const native = wrap && wrap.querySelector('select');
     if (!native) return;
@@ -270,8 +377,12 @@ const UI = (() => {
       const hit = e.target.closest('[data-i]');
       if (!hit) return;
       const index = Number(hit.dataset.i);
+      const anchor = selAnchor;
       closeSel();
-      if (native.selectedIndex === index) return;
+      if (native.selectedIndex === index) {
+        if (anchor) anchor.focus({ preventScroll: true });
+        return;
+      }
       native.selectedIndex = index;
       syncSel(native);
       native.dispatchEvent(new Event('change', { bubbles: true }));
@@ -313,7 +424,9 @@ const UI = (() => {
 
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-sel]');
-    if (btn) { e.preventDefault(); openSel(btn); }
+    if (!btn) return;
+    e.preventDefault();
+    openSel(btn);
   });
 
   function field(id, label, value, opts) {
@@ -334,7 +447,12 @@ const UI = (() => {
 
   function copyText(text, button) {
     const done = () => {
-      if (!button || button.querySelector('svg')) return;
+      if (!button) return;
+      if (button.querySelector('svg')) {
+        button.classList.add('is-copied');
+        setTimeout(() => button.classList.remove('is-copied'), 1200);
+        return;
+      }
       const was = button.textContent;
       button.textContent = I18N.t('Copied');
       setTimeout(() => { button.textContent = was; }, 1400);
@@ -371,7 +489,7 @@ const UI = (() => {
   }
 
   return {
-    icon, esc, reduced, toast, modal, confirm,
+    icon, esc, reduced, toast, modal, confirm, askApiKey,
     field, sel, syncSel, copyText, moveSeg,
   };
 })();

@@ -283,7 +283,7 @@ impl Client {
                         let changed = text != last;
                         let closed = pieces.iter().any(|piece| piece.is_complete());
                         stable_state(&mut last, text, changed, &mut quiet);
-                        if closed && !last.is_empty() && quiet.elapsed() >= Duration::from_millis(2000) {
+                        if closed && !last.is_empty() && !changed {
                             return Ok(last);
                         }
                     }

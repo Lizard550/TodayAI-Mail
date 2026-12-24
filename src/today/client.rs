@@ -167,6 +167,111 @@ impl Client {
         Err(AppError::auth(last))
     }
 
+    fn web_headers(&self, json_body: bool) -> HeaderMap {
+        let mut headers = self.base_headers(json_body);
+        headers.insert("X-App-Version", HeaderValue::from_static("2.0.0"));
+        headers.insert("X-Client-Platform", HeaderValue::from_static("web"));
+        let device = format!("web_{}", uuid::Uuid::new_v4());
+        if let Ok(value) = HeaderValue::from_str(&device) {
+            headers.insert("X-Device-Id", value);
+        }
+        headers.insert("X-Timezone", HeaderValue::from_static("Asia/Shanghai"));
+        if let Ok(value) = HeaderValue::from_str(&self.cfg.user_agent()) {
+            headers.insert(USER_AGENT, value);
+        }
+        if let Ok(value) = HeaderValue::from_str(&self.cfg.today.web_origin) {
+            headers.insert(ORIGIN, value);
+        }
+        headers
+    }
+
+    async fn connector_api(
+        &self,
+        account: &Account,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> AppResult<(u16, Value)> {
+        let token = self.token(account).await?;
+        let url = format!("{}{}", self.cfg.today.api_origin, path);
+        let mut headers = self.web_headers(body.is_some());
+        if let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", token)) {
+            headers.insert(AUTHORIZATION, value);
+        }
+        let mut request = self.http.request(method.clone(), &url).query(query).headers(headers);
+        if let Some(payload) = &body {
+            request = request.json(payload);
+        }
+        let response = request.send().await.map_err(|err| {
+            AppError::http(format!("the api call to {} failed: {}", path, err))
+        })?;
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        let mut value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+        if status >= 400 && value.is_null() {
+            value = json!({ "_raw": text });
+        } else if status >= 400 {
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert(String::from("_raw"), Value::String(text.clone()));
+            }
+        }
+        Ok((status, value))
+    }
+
+    pub async fn connector_accounts(&self, account: &Account) -> AppResult<(u16, Value)> {
+        self.connector_api(
+            account,
+            Method::GET,
+            "/v1/connectors/gmail/accounts",
+            &[],
+            None,
+        )
+        .await
+    }
+
+    pub async fn oauth_start(&self, account: &Account) -> AppResult<(u16, Value)> {
+        let body = json!({
+            "callbackUrl": format!("{}/oauth/popup/callback", self.cfg.today.web_origin),
+            "operation": "add_account",
+            "selectedConnectorIds": ["gmail"],
+        });
+        self.connector_api(
+            account,
+            Method::POST,
+            "/v1/connectors/google/oauth/start",
+            &[],
+            Some(body),
+        )
+        .await
+    }
+
+    pub async fn oauth_status(&self, account: &Account, state: &str) -> AppResult<(u16, Value)> {
+        self.connector_api(
+            account,
+            Method::GET,
+            "/v1/connectors/google/oauth/status",
+            &[("state", state.to_string())],
+            None,
+        )
+        .await
+    }
+
+    pub async fn gmail_disconnect(
+        &self,
+        account: &Account,
+        connection_id: &str,
+    ) -> AppResult<(u16, Value)> {
+        self.connector_api(
+            account,
+            Method::DELETE,
+            &format!("/v1/connectors/google/accounts/{}", connection_id),
+            &[],
+            None,
+        )
+        .await
+    }
+
     pub async fn api(
         &self,
         account: &Account,

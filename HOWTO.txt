@@ -11,9 +11,11 @@ Edit config.json:
 - today.app_version and today.app_build mirror the Today mobile client
 - today.token_audience is the token audience used by Today
 - today.poll_interval_ms and today.poll_timeout_seconds control reply polling
-- mail.default_limit is the default number of rows in a list reply
 - mail.list_cache_seconds is the list cache lifetime in seconds
 - mail.detail_cache_seconds is the full email cache lifetime in seconds
+- server.api_key is the password every /api request must send in the X-API-Key header; set it before a non loopback bind or the tunnel, both refuse without it
+- server.readonly_api_key is an optional second password that only reaches the read routes and gets 403 elsewhere; hand this one to bots that only read mail
+- server.mail_rate_limit_per_minute caps mail requests per minute per key identity, default 60, zero disables it
 
 DATA FILES
 - Login through ./run.sh login and ./run.sh login-verify
@@ -60,7 +62,8 @@ make clean
 make size
 
 NOTES
-- Each mail request opens a fresh Today conversation and sends only the fixed prompt
+- Listing, connecting and disconnecting Gmail accounts uses the Today connector api directly, no chat prompt; Today allows at most 5 Gmail accounts per Today account
+- Each message read opens a fresh Today conversation and sends only the fixed prompt
 - list returns metadata only, get returns the full body of one email
 - If Today replies with invalid JSON the prompt is retried once with the same schema
-- The web panel has no API key, keep the link private when a tunnel is live
+- The panel and api are protected by server.api_key in the X-API-Key header; the panel asks for it once and remembers it in the browser. Keep the key and the tunnel link private

@@ -84,16 +84,6 @@ impl GetQuery {
     }
 }
 
-pub fn accounts_prompt() -> String {
-    let mut lines = Vec::new();
-    lines.push("List every Gmail account connected to this Today account.".to_string());
-    lines.push("Check the connected Gmail accounts live right now. Do not rely on memory or any earlier answer in this conversation.".to_string());
-    lines.push("Reply ONLY with JSON exactly in this shape, nothing else:".to_string());
-    lines.push("{\"gmail_accounts\":[\"Example@gmail.com\",\"Example@gmail.com\"]}".to_string());
-    lines.push("Never add explanations, never invent addresses. If none is connected, reply {\"gmail_accounts\":[]}.".to_string());
-    lines.join("\n")
-}
-
 pub fn inbox_prompt(query: &ListQuery) -> String {
     let mut lines = Vec::new();
     if let Some(from) = &query.from {

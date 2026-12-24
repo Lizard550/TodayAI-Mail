@@ -2,7 +2,7 @@
 
 <img width="100%" alt="header" src="https://capsule-render.vercel.app/api?type=waving&height=210&text=Today%20Gmail%20Bot&fontAlign=50&fontAlignY=36&fontSize=56&desc=Read%20Your%20Gmail%20Through%20a%20Today%20AI%20Account&descAlign=50&descAlignY=58"/>
 
-<img alt="typing" src="https://readme-typing-svg.demolab.com?font=Inter&size=18&duration=3000&pause=650&center=true&vCenter=true&width=900&lines=Today+AI+Login+%7C+Email+OTP;Gmail+List+and+Read+Through+Chat+Prompts;Local+Web+Panel+%7C+Request+Log+%7C+Cloudflare+Tunnel;Response+Caching+%7C+Proxy+Support"/>
+<img alt="typing" src="https://readme-typing-svg.demolab.com?font=Inter&size=18&duration=3000&pause=650&center=true&vCenter=true&width=900&lines=Today+AI+Login+%7C+Email+OTP;Gmail+Accounts+Direct+%7C+Mail+Read+Through+Chat+Prompts;Local+Web+Panel+%7C+Request+Log+%7C+Cloudflare+Tunnel;Response+Caching+%7C+Proxy+Support"/>
 
 <p>
   <img alt="rust" src="https://img.shields.io/badge/Rust-2021-f74c00?logo=rust&logoColor=white"/>
@@ -13,7 +13,7 @@
 
 <p>
   <b>Today Gmail Bot</b> is a local web panel and API that reads your Gmail inbox through a Today AI account.<br/>
-  It signs in to one Today AI account with an email code, uses that account's own Gmail integration to list and read messages, turns each request into a chat prompt, and parses the answer back into structured mail data on a local panel at port 8787. A one command Cloudflare tunnel can publish that panel on a public link when needed.<br/>
+  It signs in to one Today AI account with an email code, lists and manages the connected Gmail accounts through the Today connector api directly, and reads messages through that account's own Gmail integration by turning each read into a chat prompt and parsing the answer back into structured mail data on a local panel at port 8787. A one command Cloudflare tunnel can publish that panel on a public link when needed.<br/>
   Built and distributed by <b>Yuurisandesu</b>.
 </p>
 
@@ -117,7 +117,8 @@ The bot reads `config.json` on startup.
     "host": "127.0.0.1",
     "port": 8787,
     "api_key": "",
-    "readonly_api_key": ""
+    "readonly_api_key": "",
+    "mail_rate_limit_per_minute": 60
   },
   "mail": {
     "list_cache_seconds": 30,
@@ -132,6 +133,7 @@ The bot reads `config.json` on startup.
 | `server.port` | `8787` | Port the panel listens on |
 | `server.api_key` | empty | Password required in the `X-API-Key` header on every `/api/*` request; required before a non loopback bind or the tunnel, and the saved session is encrypted under it |
 | `server.readonly_api_key` | empty | Optional second password for the same header that only reaches the read routes (session, mail, models, settings) and gets `403` elsewhere; hand this one to bots that only read mail |
+| `server.mail_rate_limit_per_minute` | `60` | Mail requests allowed per minute per key identity, full and readonly counted separately; zero disables the limit |
 | `mail.list_cache_seconds` | `30` | How long a list or inbox answer is cached before asking Today AI again |
 | `mail.detail_cache_seconds` | `300` | How long a single full email answer is cached |
 | `settings.sleep_seconds` | `3600` | Reserved pacing value, not used by the run loop directly |
@@ -293,8 +295,13 @@ Other routes:
 | GET | `/api/session` | Connected email and current tunnel state |
 | GET | `/api/models` | Models available to the connected Today AI account |
 | POST | `/api/model` | Switch the model used for mail prompts |
+| POST | `/api/mail/direct/accounts` | Connected Gmail accounts, limits and connection ids, direct connector call, readonly key allowed |
+| POST | `/api/mail/direct/connect` | Start connecting another Gmail account, full key only |
+| POST | `/api/mail/direct/connect/status` | Poll a Gmail connect flow, full key only |
+| POST | `/api/mail/direct/disconnect` | Disconnect one Gmail account by connectionId, full key only |
 | GET | `/api/logs` | Recent request log entries |
 | DELETE | `/api/logs` | Clear the request log |
+| GET | `/api/audit` | Api access audit entries, full key only |
 | GET | `/api/settings` | Current config and connection state |
 
 The full reference with every field is in `docs/API.md`. A machine readable
@@ -320,13 +327,13 @@ The panel lets you connect or disconnect the Today AI account, browse and search
 One Today AI account is connected using an email one time code. The session cookie, the account id, and the connected email are saved locally, encrypted at rest under a key derived from `server.api_key` (or a generated `database/session.key` when no api key is set), and reused on every later run until a new login replaces it. A plaintext session file from an older version is migrated to the encrypted form automatically.
 
 ### Gmail Access Through Today AI
-The bot never talks to Google or to any Gmail API directly. Every mail request is turned into a plain language instruction, sent to the connected Today AI account as a fresh chat turn, and the account's own Gmail integration on the Today side supplies the actual data.
+The bot never talks to Google or to any Gmail API directly. Listing, connecting and disconnecting Gmail accounts runs through the Today connector api directly, no chat prompt involved. Reading messages is turned into a plain language instruction, sent to the connected Today AI account as a fresh chat turn, and the account's own Gmail integration on the Today side supplies the actual data.
 
 ### Structured Parsing with Repair
 The chat answer is expected back as JSON in a fixed shape. If the first answer cannot be parsed, the bot asks once more with the same question and the broken answer attached, asking specifically for the same shape again, before giving up.
 
 ### Account List
-Calling list with no sender or recipient asks Today AI which Gmail accounts it currently has linked, so the correct address can be used in later calls.
+Calling list with no sender or recipient, or the direct accounts route, reads the linked Gmail accounts from the Today connector api in about a second, with the account limits and one connection id per account. Today allows at most 5 Gmail accounts per Today account. The panel and the direct connect and disconnect routes can add or remove an account without opening the Today app; connect and disconnect need the full api key, the readonly key can only list.
 
 ### Inbox Search
 Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, the message id, and extracted `otp` and `urls` fields. Optional subject, since, and unread filters narrow the list. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
@@ -365,16 +372,15 @@ TodayAI-Mail/
 │   ├── icon.ico                         # Windows binary icon
 │   ├── icon.png                         # App icon
 │   └── web/
+│       ├── docs.html                    # Swagger UI page served at /docs
 │       ├── index.html                   # Panel shell
 │       ├── css/
-│       │   ├── app.css                  # Panel page styles
 │       │   ├── glass.css                # Glass-style panel components
 │       │   ├── layout.css               # Panel layout and responsive grid
 │       │   ├── motion.css               # Panel animation and transition rules
 │       │   └── tokens.css               # Panel color and spacing tokens
 │       └── js/
 │           ├── api.js                   # Panel API client, fetch wrappers for every route
-│           ├── app.js                   # Panel bootstrap and view wiring
 │           ├── components.js            # Reusable panel UI pieces
 │           ├── i18n.js                  # Panel interface translations
 │           ├── main.js                  # Panel state, routing, and event handling
@@ -395,6 +401,7 @@ TodayAI-Mail/
 │   │   ├── mod.rs
 │   │   └── proxy.rs                     # Proxy loader
 │   ├── support/
+│   │   ├── audit.rs                     # Api access audit log, jsonl with rotation
 │   │   ├── banner.rs                    # ASCII banner and terminal title
 │   │   ├── consts.rs                    # File path constants
 │   │   ├── error.rs                     # Error types and HTTP status mapping
