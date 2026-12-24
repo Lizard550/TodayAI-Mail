@@ -12,6 +12,10 @@ pub struct MailMeta {
     pub date: String,
     pub snippet: String,
     pub unread: bool,
+    #[serde(default)]
+    pub otp: Option<String>,
+    #[serde(default)]
+    pub urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -25,6 +29,10 @@ pub struct MailFull {
     pub body_text: String,
     pub attachments: Vec<String>,
     pub truncated: bool,
+    #[serde(default)]
+    pub otp: Option<String>,
+    #[serde(default)]
+    pub urls: Vec<String>,
 }
 
 pub fn extract_json(text: &str) -> Option<Value> {
@@ -82,6 +90,77 @@ fn text_at(value: &Value, key: &str) -> String {
     }
 }
 
+
+fn valid_otp(candidate: &str, subject: &str, body: &str) -> Option<String> {
+    let code = candidate.trim();
+    let len = code.chars().count();
+    if !(4..=12).contains(&len)
+        || !code.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        || !code.chars().any(|ch| ch.is_ascii_alphanumeric())
+        || code.starts_with('-')
+        || code.ends_with('-')
+    {
+        return None;
+    }
+    if subject.contains(code) || body.contains(code) {
+        Some(code.to_string())
+    } else {
+        None
+    }
+}
+
+fn valid_url(candidate: &str, body: &str) -> Option<String> {
+    let url = candidate.trim().trim_end_matches(|ch| matches!(ch, '.' | ',' | ';' | ')' | ']' | '}'));
+    if url.is_empty() || !body.contains(url) || url.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = rest
+        .split(|ch| matches!(ch, '/' | '?' | '#'))
+        .next()
+        .unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    if host.is_empty()
+        || !host.contains('.')
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || !host
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.'))
+    {
+        return None;
+    }
+    Some(url.to_string())
+}
+
+fn extracted_otp(value: &Value, subject: &str, body: &str) -> Option<String> {
+    let candidate = match value.get("otp") {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => return None,
+    };
+    valid_otp(&candidate, subject, body)
+}
+
+fn extracted_urls(value: &Value, body: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(list) = value.get("urls").and_then(Value::as_array) {
+        for item in list {
+            if let Some(text) = item.as_str() {
+                if let Some(url) = valid_url(text, body) {
+                    if !out.contains(&url) {
+                        out.push(url);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn parse_list(raw: &str) -> AppResult<Vec<MailMeta>> {
     let value = extract_json(raw)
         .ok_or_else(|| AppError::json(String::from("the Today reply carried no json object")))?;
@@ -102,13 +181,17 @@ pub fn parse_list(raw: &str) -> AppResult<Vec<MailMeta>> {
         if !item.is_object() {
             continue;
         }
+        let subject = text_at(item, "subject");
+        let snippet = text_at(item, "snippet");
         out.push(MailMeta {
             id: text_at(item, "id"),
             from: text_at(item, "from"),
             to: text_at(item, "to"),
-            subject: text_at(item, "subject"),
+            otp: extracted_otp(item, &subject, &snippet),
+            urls: extracted_urls(item, &snippet),
+            subject,
             date: text_at(item, "date"),
-            snippet: text_at(item, "snippet"),
+            snippet,
             unread: item.get("unread").and_then(Value::as_bool).unwrap_or(false),
         });
     }
@@ -171,14 +254,18 @@ pub fn parse_get(raw: &str) -> AppResult<MailFull> {
             }
         }
     }
+    let subject = text_at(message, "subject");
+    let body_text = text_at(message, "body_text");
     Ok(MailFull {
         id: text_at(message, "id"),
         from: text_at(message, "from"),
         to: text_at(message, "to"),
         cc: text_at(message, "cc"),
-        subject: text_at(message, "subject"),
+        otp: extracted_otp(message, &subject, &body_text),
+        urls: extracted_urls(message, &body_text),
+        subject,
         date: text_at(message, "date"),
-        body_text: text_at(message, "body_text"),
+        body_text,
         attachments,
         truncated: message
             .get("truncated")
@@ -219,5 +306,54 @@ mod tests {
         let mail = parse_get(raw).unwrap();
         assert_eq!(mail.body_text, "line one\nline two");
         assert_eq!(mail.attachments, vec!["a.pdf".to_string()]);
+        assert_eq!(mail.otp, None);
+        assert!(mail.urls.is_empty());
+    }
+
+    #[test]
+    fn numeric_otp_and_urls_are_extracted() {
+        let raw = "{\"ok\":true,\"message\":{\"subject\":\"Verify\",\"body_text\":\"Your code is 483920. Open https://example.com/verify?token=abc\",\"otp\":\"483920\",\"urls\":[\"https://example.com/verify?token=abc\"]}}";
+        let mail = parse_get(raw).unwrap();
+        assert_eq!(mail.otp.as_deref(), Some("483920"));
+        assert_eq!(mail.urls, vec!["https://example.com/verify?token=abc"]);
+    }
+
+    #[test]
+    fn alphanumeric_otp_is_extracted() {
+        let raw = "{\"ok\":true,\"messages\":[{\"subject\":\"Your AMD code\",\"snippet\":\"Use A7K9-2QX4 to continue\",\"otp\":\"A7K9-2QX4\",\"urls\":[]}]}";
+        let messages = parse_list(raw).unwrap();
+        assert_eq!(messages[0].otp.as_deref(), Some("A7K9-2QX4"));
+    }
+
+    #[test]
+    fn invented_otp_and_duplicate_urls_are_rejected() {
+        let raw = "{\"ok\":true,\"message\":{\"subject\":\"Hello\",\"body_text\":\"Open https://example.com/a and https://example.com/a\",\"otp\":\"ZZZ999\",\"urls\":[\"https://example.com/a\",\"https://example.com/a\",\"https://invented.example/x\",\"javascript:alert(1)\"]}}";
+        let mail = parse_get(raw).unwrap();
+        assert_eq!(mail.otp, None);
+        assert_eq!(mail.urls, vec!["https://example.com/a"]);
+    }
+
+    #[test]
+    fn no_code_means_null_otp_and_empty_urls() {
+        let raw = "{\"ok\":true,\"message\":{\"subject\":\"Promo\",\"body_text\":\"Sale this week\",\"otp\":null,\"urls\":[]}}";
+        let mail = parse_get(raw).unwrap();
+        assert_eq!(mail.otp, None);
+        assert!(mail.urls.is_empty());
+    }
+
+    #[test]
+    fn old_cached_mail_without_extraction_fields_still_parses() {
+        let meta: MailMeta = serde_json::from_str(
+            "{\"id\":\"x\",\"from\":\"a@example.com\",\"to\":\"b@example.com\",\"subject\":\"hi\",\"date\":\"\",\"snippet\":\"yo\",\"unread\":false}",
+        )
+        .unwrap();
+        assert_eq!(meta.otp, None);
+        assert!(meta.urls.is_empty());
+        let full: MailFull = serde_json::from_str(
+            "{\"id\":\"x\",\"from\":\"a@example.com\",\"to\":\"b@example.com\",\"cc\":\"\",\"subject\":\"hi\",\"date\":\"\",\"body_text\":\"yo\",\"attachments\":[],\"truncated\":false}",
+        )
+        .unwrap();
+        assert_eq!(full.otp, None);
+        assert!(full.urls.is_empty());
     }
 }

@@ -641,6 +641,16 @@ components:
         to:
           type: string
           description: Whose Gmail inbox is read
+        subject:
+          type: string
+          description: Only messages whose subject contains this text
+        since:
+          type: string
+          description: Only messages received on or after this date
+          example: '2026-12-24'
+        unread:
+          type: boolean
+          description: True for unread only, false for read only
         limit:
           type: integer
           minimum: 1
@@ -660,7 +670,7 @@ components:
             format: email
     MailMeta:
       type: object
-      required: [id, from, to, subject, date, snippet, unread]
+      required: [id, from, to, subject, date, snippet, unread, otp, urls]
       properties:
         id:
           type: string
@@ -676,6 +686,18 @@ components:
           type: string
         unread:
           type: boolean
+        otp:
+          type: string
+          nullable: true
+          description: Verification, login, or one time code extracted from the subject or snippet, 4 to 12 alphanumeric characters with hyphens allowed, null when none
+          example: A7K9-2QX4
+        urls:
+          type: array
+          description: URLs extracted from the snippet in order of appearance, empty when none
+          items:
+            type: string
+            format: uri
+          example: ['https://example.com/verify?token=abc']
     MessageList:
       type: object
       required: [ok, messages]
@@ -689,7 +711,7 @@ components:
             $ref: '#/components/schemas/MailMeta'
     MailFull:
       type: object
-      required: [id, from, to, cc, subject, date, body_text, attachments, truncated]
+      required: [id, from, to, cc, subject, date, body_text, attachments, truncated, otp, urls]
       properties:
         id:
           type: string
@@ -714,6 +736,18 @@ components:
         truncated:
           type: boolean
           description: True only when the body was cut
+        otp:
+          type: string
+          nullable: true
+          description: Verification, login, or one time code extracted from the subject or body, 4 to 12 alphanumeric characters with hyphens allowed, null when none
+          example: '483920'
+        urls:
+          type: array
+          description: URLs extracted from the body in order of appearance, empty when none
+          items:
+            type: string
+            format: uri
+          example: ['https://example.com/verify?token=abc']
     LogEntry:
       type: object
       required: [time, method, path, status, ms, note]

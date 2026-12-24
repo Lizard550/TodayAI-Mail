@@ -137,16 +137,25 @@ is being read. `limit` is optional and clamped to 25.
       "to": "you@gmail.com",
       "subject": "",
       "date": "",
-      "snippet": "",
-      "unread": false
+      "snippet": "Use A7K9-2QX4 to continue",
+      "unread": false,
+      "otp": "A7K9-2QX4",
+      "urls": []
     }
   ]
 }
 ```
 
-Metadata only, newest first. If there are fewer emails than the limit, all of
-them are returned. When nothing matches the reply is
-`{ "ok": true, "messages": [] }`.
+Metadata only, newest first. Optional `subject`, `since`, and `unread`
+filters narrow the list. Every message also carries `otp` and `urls`
+extracted by Today AI and validated locally: `otp` is the verification,
+login, or one time code exactly as written in the subject or snippet (4 to
+12 alphanumeric characters, hyphens allowed), or `null` when there is none;
+`urls` lists the URLs found in the snippet in order of appearance, or an
+empty array. If there are fewer emails than the limit, all of them are
+returned. When nothing matches the reply is
+`{ "ok": true, "messages": [] }`. The same `otp` and `urls` fields are
+returned by `POST /api/mail/list` when it lists messages.
 
 ### POST /api/mail/get
 
@@ -154,7 +163,32 @@ them are returned. When nothing matches the reply is
 { "from": "name@gmail.com", "subject": "verify your account" }
 ```
 
-Answers `{ "ok": true, "message": { ... } }` with the full body of one email.
+Answers `{ "ok": true, "message": { ... } }` with the full body of one email:
+
+```json
+{
+  "ok": true,
+  "message": {
+    "id": "",
+    "from": "name@gmail.com",
+    "to": "you@gmail.com",
+    "cc": "",
+    "subject": "Verify your account",
+    "date": "",
+    "body_text": "Your code is 483920. Open https://example.com/verify?token=abc",
+    "attachments": [],
+    "truncated": false,
+    "otp": "483920",
+    "urls": ["https://example.com/verify?token=abc"]
+  }
+}
+```
+
+`otp` is extracted from the subject or body and is `null` when the email has
+no verification, login, or one time code. `urls` lists every URL in the body
+in order of appearance and is an empty array when there is none. Both fields
+are validated locally against the returned text, so a code or URL invented by
+the model is dropped instead of returned.
 `id` is optional and only exists for automation: copy it from an inbox reply.
 Locating an email needs at least one of `id`, `from` or `subject`. The full
 email is cached for `mail.detail_cache_seconds`.

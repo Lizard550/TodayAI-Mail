@@ -96,6 +96,25 @@ pub fn inbox_prompt(query: &ListQuery) -> String {
     lines.push("Search the inbox carefully and completely before you reply.".to_string());
     lines.push("If the exact recipient address does not exist, read the closest Gmail account of this Today user that matches the recipient text, ignoring case and missing characters.".to_string());
     lines.push("Match the sender by its email address, ignoring case and the display name around it. Include an email only when its sender address matches.".to_string());
+    if let Some(subject) = &query.subject {
+        lines.push(format!(
+            "Only include emails whose subject contains \"{}\", ignoring case.",
+            subject
+        ));
+    }
+    if let Some(since) = &query.since {
+        lines.push(format!(
+            "Only include emails received on or after {}.",
+            since
+        ));
+    }
+    if let Some(unread) = query.unread {
+        lines.push(if unread {
+            "Only include unread emails.".to_string()
+        } else {
+            "Only include read emails.".to_string()
+        });
+    }
     match query.limit {
         Some(value) => lines.push(format!(
             "Return at most {} emails, the newest first. If there are fewer, return all of them. Before you reply, recount the emails and make sure none is missing and none is extra.",
@@ -105,10 +124,12 @@ pub fn inbox_prompt(query: &ListQuery) -> String {
             "Return all of them. Before you reply, recount the emails and make sure none is missing and none is extra.".to_string(),
         ),
     }
-    lines.push("For each email include: id, from, to, subject, date, snippet, unread.".to_string());
+    lines.push("For each email include: id, from, to, subject, date, snippet, unread, otp, urls.".to_string());
+    lines.push("Extract otp from the subject or snippet: the verification, login, or one time code exactly as written, 4 to 12 alphanumeric characters, hyphens allowed. Do not use a phone number, date, price, order number, or ordinary word. Use null when there is no such code.".to_string());
+    lines.push("Extract urls from the snippet: every http or https URL in order of appearance, verification, reset password, and login links first when present. Use an empty array when there is no URL.".to_string());
     lines.push("Read the Gmail inbox live right now. Do not rely on memory or any earlier answer in this conversation.".to_string());
     lines.push("Reply ONLY with JSON exactly in this shape, nothing else:".to_string());
-    lines.push("{\"ok\":true,\"messages\":[{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"subject\":\"\",\"date\":\"\",\"snippet\":\"\",\"unread\":false}]}".to_string());
+    lines.push("{\"ok\":true,\"messages\":[{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"subject\":\"\",\"date\":\"\",\"snippet\":\"\",\"unread\":false,\"otp\":null,\"urls\":[]}]}".to_string());
     lines.push("Never include the full body, never invent emails. If nothing matches, reply {\"ok\":true,\"messages\":[]}. All emails must be real entries from the inbox.".to_string());
     lines.join("\n")
 }
@@ -116,8 +137,10 @@ pub fn inbox_prompt(query: &ListQuery) -> String {
 pub fn get_prompt(query: &GetQuery) -> String {
     let mut lines = Vec::new();
     lines.push("You are Today Gmail, a JSON only mail backend. Use the Gmail connection of this account. Task GET ONE EMAIL. Return ONLY one JSON object with no markdown and no prose.".to_string());
-    lines.push("Schema: {\"ok\":true,\"message\":{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"cc\":\"\",\"subject\":\"\",\"date\":\"\",\"body_text\":\"\",\"attachments\":[],\"truncated\":false}}".to_string());
+    lines.push("Schema: {\"ok\":true,\"message\":{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"cc\":\"\",\"subject\":\"\",\"date\":\"\",\"body_text\":\"\",\"attachments\":[],\"truncated\":false,\"otp\":null,\"urls\":[]}}".to_string());
     lines.push("Rules: return the complete plain text body, never summarize, set truncated true only if the body was cut, never invent data, if no email matches return {\"ok\":false,\"error\":\"not_found\"}.".to_string());
+    lines.push("Extract otp from the subject or body: the verification, login, or one time code exactly as written, 4 to 12 alphanumeric characters, hyphens allowed. Do not use a phone number, date, price, order number, or ordinary word. Use null when there is no such code.".to_string());
+    lines.push("Extract urls from the body: every http or https URL in order of appearance, verification, reset password, and login links first when present. Use an empty array when there is no URL.".to_string());
     if let Some(id) = &query.id {
         lines.push(format!("Target id: {}", id));
     }
@@ -142,4 +165,36 @@ pub fn repair_prompt(original: &str, raw: &str) -> String {
         "Your previous answer was not valid JSON for the required schema. Return ONLY the corrected JSON object with no markdown and no prose.\nTask: {}\nPrevious answer: {}",
         original.trim(), cut
     )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inbox_prompt_keeps_filters_and_extraction() {
+        let query = ListQuery {
+            from: Some("sender@example.com".to_string()),
+            to: Some("you@gmail.com".to_string()),
+            subject: Some("verify".to_string()),
+            since: Some("2026-12-24".to_string()),
+            unread: Some(true),
+            limit: Some(10),
+        };
+        let prompt = inbox_prompt(&query);
+        assert!(prompt.contains("subject contains \"verify\""));
+        assert!(prompt.contains("on or after 2026-12-24"));
+        assert!(prompt.contains("Only include unread emails"));
+        assert!(prompt.contains("4 to 12 alphanumeric characters"));
+        assert!(prompt.contains("\"otp\":null,\"urls\":[]"));
+    }
+
+    #[test]
+    fn get_prompt_keeps_extraction() {
+        let prompt = get_prompt(&GetQuery::default());
+        assert!(prompt.contains("Extract otp from the subject or body"));
+        assert!(prompt.contains("Extract urls from the body"));
+        assert!(prompt.contains("\"otp\":null,\"urls\":[]"));
+    }
 }
