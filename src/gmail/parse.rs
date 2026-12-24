@@ -295,27 +295,6 @@ pub fn parse_list(raw: &str) -> AppResult<Vec<MailMeta>> {
     Ok(out)
 }
 
-pub fn parse_accounts(raw: &str) -> AppResult<Vec<String>> {
-    let value = extract_json(raw)
-        .ok_or_else(|| AppError::json(String::from("the Today reply carried no json object")))?;
-    let list = value
-        .get("gmail_accounts")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            AppError::json(String::from("the Today reply carried no gmail_accounts array"))
-        })?;
-    let mut out = Vec::new();
-    for item in list {
-        if let Some(text) = item.as_str() {
-            let clean = text.trim();
-            if !clean.is_empty() {
-                out.push(clean.to_string());
-            }
-        }
-    }
-    Ok(out)
-}
-
 pub fn parse_get(raw: &str) -> AppResult<MailFull> {
     let value = extract_json(raw)
         .ok_or_else(|| AppError::json(String::from("the Today reply carried no json object")))?;
