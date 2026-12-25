@@ -32,6 +32,7 @@
 - [Cloudflare Tunnel](#cloudflare-tunnel)
 - [Using the API](#using-the-api)
 - [Web Panel](#web-panel)
+- [Interactive Demo](#interactive-demo)
 - [Features](#features)
 - [File Structure](#file-structure)
 - [Disclaimer](#disclaimer)
@@ -339,6 +340,19 @@ Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to 
 The panel lets you add and remove Today AI accounts, connect Gmail into a specific account card (a full card disables its connect button), see a card marked when its Today session has expired and log that account in again, download or restore an encrypted backup, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
 
 ---
+
+## Interactive Demo
+
+The admin panel can be published as a static GitHub Pages demo that
+behaves like the real thing against sample data simulated in the
+browser: account cards with Gmail slots, inbox search with otp and
+urls extraction, connect and disconnect per card, expired session
+relogin, backup and restore, request log, docs examples, dark and
+light themes, and all seven panel languages. No backend, api key, or
+real account is involved, and state resets on reload.
+
+See [demo/README.md](demo/README.md) for how it is assembled and the
+one time GitHub Pages settings step that publishes it.
 
 ## Features
 

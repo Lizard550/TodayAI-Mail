@@ -1,0 +1,83 @@
+/* Demo banner only. Everything else is the real panel stylesheet. */
+body {
+  padding-bottom: 64px;
+}
+
+#demo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(920px, calc(100vw - 24px));
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline, rgba(127, 127, 127, 0.35));
+  background: var(--bg-soft, rgba(20, 20, 24, 0.92));
+  color: var(--label, inherit);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+#demo-bar .demo-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green, #30d158);
+  box-shadow: 0 0 0 4px var(--green-a, rgba(48, 209, 88, 0.18));
+}
+
+#demo-bar .demo-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#demo-bar .demo-text strong {
+  font-size: 13px;
+}
+
+#demo-bar .demo-text span {
+  opacity: 0.75;
+}
+
+#demo-bar .demo-link,
+#demo-bar .demo-reset {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-line, rgba(127, 127, 127, 0.4));
+  background: var(--accent-soft, transparent);
+  color: var(--accent, inherit);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#demo-bar .demo-reset {
+  background: transparent;
+  color: inherit;
+  opacity: 0.85;
+}
+
+@media (max-width: 640px) {
+  body {
+    padding-bottom: 118px;
+  }
+
+  #demo-bar {
+    flex-wrap: wrap;
+  }
+
+  #demo-bar .demo-text {
+    flex: 1 1 calc(100% - 24px);
+  }
+}
