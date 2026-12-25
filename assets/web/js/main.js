@@ -280,6 +280,32 @@
   }
 
 
+  function expiredRow(acct) {
+    if (!acct.session_expired) return '';
+    return '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Session expired')) + '</div>' +
+      '<div class="d">' + UI.esc(I18N.t('This Today session has expired. Log in again to keep reading its Gmail.')) + '</div></div>' +
+      '<div class="v ctl"><button class="btn btn-primary" type="button" data-relogin-account="' + UI.esc(acct.email || '') + '">' +
+      UI.icon('user') + UI.esc(I18N.t('Log in again')) + '</button></div></div>';
+  }
+
+
+  // Expired cards keep the redesigned card markup untouched: the tag
+  // and the log in again row are added to the rendered card here, so
+  // the card template itself stays exactly as designed.
+  function decorateExpiredCards(main) {
+    (Store.get().accounts || []).forEach((acct) => {
+      if (!acct.session_expired) return;
+      const head = main.querySelector('[data-toggle-account="' + acct.id + '"]');
+      const card = head && head.closest('.acct-card');
+      if (!card || card.querySelector('.tag-expired')) return;
+      const title = card.querySelector('.acct-title');
+      if (title) title.insertAdjacentHTML('afterend',
+        '<span class="tag tag-expired">' + UI.esc(I18N.t('Session expired')) + '</span>');
+      const inner = card.querySelector('.acct-body-inner');
+      if (inner) inner.insertAdjacentHTML('afterbegin', expiredRow(acct));
+    });
+  }
+
   function slotInfo(acct) {
     const limits = acct.limits || {};
     const used = limits.current_google_accounts != null
@@ -338,20 +364,11 @@
       '<button class="acct-head" type="button" data-toggle-account="' + UI.esc(acct.id) + '"' +
         ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="acct-body-' + UI.esc(acct.id) + '">' +
         '<span class="acct-title">' + UI.esc(acctEmail) + '</span>' +
-        (acct.session_expired
-          ? '<span class="tag tag-expired">' + UI.esc(I18N.t('Session expired')) + '</span>'
-          : '') +
         '<span class="tag">' + UI.esc(slotText) + '</span>' +
         '<span class="acct-caret" aria-hidden="true">' + UI.icon('chevron', 'ico-sm') + '</span>' +
       '</button>' +
       '<div class="acct-body" id="acct-body-' + UI.esc(acct.id) + '" data-open="' + (open ? '1' : '0') + '">' +
         '<div class="acct-body-inner"' + (open ? '' : ' inert') + '>' +
-          (acct.session_expired
-            ? '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Session expired')) + '</div>' +
-              '<div class="d">' + UI.esc(I18N.t('This Today session has expired. Log in again to keep reading its Gmail.')) + '</div></div>' +
-              '<div class="v ctl"><button class="btn btn-primary" type="button" data-relogin-account="' + UI.esc(acct.email || '') + '">' +
-              UI.icon('user') + UI.esc(I18N.t('Log in again')) + '</button></div></div>'
-            : '') +
           '<div class="srow quota-row"><div class="d">' + UI.esc(checkedLabel(acct)) + '</div>' +
             '<div class="v ctl">' +
               '<button class="btn btn-sm" type="button" data-refresh-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Refresh')) + '" aria-label="' + UI.esc(I18N.t('Refresh')) + '">' +
@@ -401,6 +418,7 @@
         UI.toast(I18N.t('Copied'), 'ok');
       });
     });
+    decorateExpiredCards(main);
     main.querySelectorAll('[data-relogin-account]').forEach((button) => {
       button.addEventListener('click', () => {
         otpModal(null, button.getAttribute('data-relogin-account') || '');
