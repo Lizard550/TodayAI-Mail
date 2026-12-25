@@ -172,14 +172,6 @@ fn primary_secret(api_key: &str, key_path: &Path, create_local: bool) -> Option<
     local_key(key_path, create_local)
 }
 
-pub fn load_session(api_key: &str) -> Option<StoredSession> {
-    load_session_from(
-        Path::new(crate::support::consts::SESSION_FILE),
-        Path::new(crate::support::consts::SESSION_KEY_FILE),
-        api_key,
-    )
-}
-
 pub fn load_session_from(path: &Path, key_path: &Path, api_key: &str) -> Option<StoredSession> {
     let text = std::fs::read_to_string(path).ok()?;
     // Encrypted with the current primary secret.
@@ -216,15 +208,6 @@ fn usable(stored: StoredSession) -> Option<StoredSession> {
     } else {
         Some(stored)
     }
-}
-
-pub fn save_session(session: &StoredSession, api_key: &str) -> AppResult<()> {
-    save_session_to(
-        Path::new(crate::support::consts::SESSION_FILE),
-        Path::new(crate::support::consts::SESSION_KEY_FILE),
-        session,
-        api_key,
-    )
 }
 
 pub fn save_session_to(
