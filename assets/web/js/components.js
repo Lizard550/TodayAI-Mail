@@ -312,7 +312,7 @@ const UI = (() => {
 
   function onSelKey(e) {
     if (!selMenu) return;
-    const opts = Array.prototype.slice.call(selMenu.querySelectorAll('[data-i]'));
+    const opts = Array.prototype.slice.call(selMenu.querySelectorAll('[data-i]:not([hidden])'));
     const at = opts.indexOf(document.activeElement);
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -340,38 +340,90 @@ const UI = (() => {
     if (!native) return;
     closeSel();
 
+    const searchable = wrap.dataset.search === '1';
     const node = document.createElement('div');
-    node.className = 'menu sel-menu';
+    node.className = 'menu sel-menu' + (searchable ? ' has-search' : '');
     node.setAttribute('role', 'listbox');
-    node.innerHTML = Array.prototype.map.call(native.options, (o, i) =>
+    const optionsHtml = Array.prototype.map.call(native.options, (o, i) =>
       '<button type="button" role="option" data-i="' + i + '"' +
         ' aria-selected="' + (i === native.selectedIndex) + '">' +
         '<span class="mi-t">' + esc(o.textContent) + '</span>' +
         '<span class="mi-c">' + (i === native.selectedIndex ? icon('check', 'ico-sm') : '') + '</span>' +
       '</button>'
     ).join('');
+    node.innerHTML =
+      (searchable
+        ? '<div class="sel-search">' + icon('search', 'ico-sm') +
+          '<input class="sel-search-input" type="text" placeholder="' + esc(I18N.t('Search')) + '"' +
+          ' autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="' + esc(I18N.t('Search')) + '">' +
+          '</div>'
+        : '') +
+      '<div class="sel-opts">' + optionsHtml + '</div>' +
+      (searchable ? '<div class="sel-empty" hidden>' + esc(I18N.t('No matches')) + '</div>' : '');
 
     document.body.appendChild(node);
     selMenu = node;
     selAnchor = btn;
 
     const r = btn.getBoundingClientRect();
-    node.style.minWidth = Math.round(r.width) + 'px';
+    node.style.minWidth = Math.round(searchable ? Math.max(r.width, 280) : r.width) + 'px';
     node.style.left = Math.round(r.left) + 'px';
-    node.style.top = Math.round(r.bottom + 6) + 'px';
 
-    const box = node.getBoundingClientRect();
-    if (box.bottom > window.innerHeight - 10) {
-      node.style.top = Math.max(10, r.top - box.height - 6) + 'px';
-      node.classList.add('up');
-    }
-    if (box.right > window.innerWidth - 10) {
-      node.style.left = Math.max(10, window.innerWidth - box.width - 10) + 'px';
-    }
+    const place = () => {
+      const box = node.getBoundingClientRect();
+      const below = r.bottom + 6;
+      if (below + box.height > window.innerHeight - 10 && r.top - box.height - 6 >= 10) {
+        node.style.top = Math.round(r.top - box.height - 6) + 'px';
+        node.classList.add('up');
+      } else {
+        node.style.top = Math.round(below) + 'px';
+        node.classList.remove('up');
+      }
+      if (box.right > window.innerWidth - 10) {
+        node.style.left = Math.max(10, window.innerWidth - box.width - 10) + 'px';
+      }
+    };
+    place();
 
     btn.setAttribute('aria-expanded', 'true');
-    const on = node.querySelector('[aria-selected="true"]') || node.firstElementChild;
-    if (on) on.focus({ preventScroll: true });
+
+    const search = node.querySelector('.sel-search-input');
+    if (search) {
+      const empty = node.querySelector('.sel-empty');
+      const optsBox = node.querySelector('.sel-opts');
+      const filter = () => {
+        const q = search.value.trim().toLowerCase();
+        let shown = 0;
+        node.querySelectorAll('[data-i]').forEach((item) => {
+          const opt = native.options[Number(item.dataset.i)];
+          const label = ((item.querySelector('.mi-t') || item).textContent || '').toLowerCase();
+          const value = String(opt ? opt.value : '').toLowerCase();
+          const placeholder = !opt || opt.value === '';
+          const hit = !q || (!placeholder && (label.includes(q) || value.includes(q)));
+          item.hidden = !hit;
+          if (hit) shown += 1;
+        });
+        optsBox.hidden = shown === 0;
+        empty.hidden = shown !== 0;
+        place();
+      };
+      search.addEventListener('input', filter);
+      search.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          const first = node.querySelector('[data-i]:not([hidden])');
+          if (first) first.focus();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          const first = node.querySelector('[data-i]:not([hidden])');
+          if (first) first.click();
+        }
+      });
+      search.focus({ preventScroll: true });
+    } else {
+      const on = node.querySelector('[aria-selected="true"]') || node.firstElementChild;
+      if (on) on.focus({ preventScroll: true });
+    }
 
     node.addEventListener('click', (e) => {
       const hit = e.target.closest('[data-i]');
@@ -404,10 +456,10 @@ const UI = (() => {
     if (val && opt) val.textContent = opt.textContent;
   }
 
-  function sel(id, options, value, cls) {
+  function sel(id, options, value, cls, search) {
     const cur = options.filter((o) => String(o[0]) === String(value))[0] || options[0];
     return (
-      '<div class="sel' + (cls ? ' ' + cls : '') + '">' +
+      '<div class="sel' + (cls ? ' ' + cls : '') + '"' + (search ? ' data-search="1"' : '') + '>' +
         '<select id="' + id + '" tabindex="-1" aria-hidden="true">' +
           options.map((o) =>
             '<option value="' + esc(o[0]) + '"' +
@@ -433,7 +485,7 @@ const UI = (() => {
     opts = opts || {};
     let control;
     if (opts.options) {
-      control = sel(id, opts.options, value);
+      control = sel(id, opts.options, value, opts.cls, opts.search);
     } else {
       control =
         '<input class="input" id="' + id + '" type="' + (opts.type || 'text') + '"' +
