@@ -95,6 +95,7 @@ const I18N = (() => {
       'Pick a Gmail account': 'Pilih akun Gmail',
       'All Gmail accounts': 'Semua akun Gmail',
       'Remove all Today accounts': 'Hapus semua akun Today',
+      'No matches': 'Tidak ada yang cocok', 'Search Gmail or Today account': 'Cari Gmail atau akun Today', 'Clear search': 'Bersihkan pencarian', 'No Gmail or Today account matches': 'Tidak ada Gmail atau akun Today yang cocok',
     },
     'zh-CN': {
       'Today Gmail': 'Today Gmail',
@@ -181,6 +182,7 @@ const I18N = (() => {
       'Pick a Gmail account': '选择 Gmail 账号',
       'All Gmail accounts': '所有 Gmail 账号',
       'Remove all Today accounts': '移除所有 Today 账号',
+      'No matches': '没有匹配项', 'Search Gmail or Today account': '搜索 Gmail 或 Today 账号', 'Clear search': '清空搜索', 'No Gmail or Today account matches': '没有匹配的 Gmail 或 Today 账号',
     },
     'zh-TW': {
       'Today Gmail': 'Today Gmail',
@@ -267,6 +269,7 @@ const I18N = (() => {
       'Pick a Gmail account': '選擇 Gmail 帳號',
       'All Gmail accounts': '所有 Gmail 帳號',
       'Remove all Today accounts': '移除所有 Today 帳號',
+      'No matches': '沒有符合的項目', 'Search Gmail or Today account': '搜尋 Gmail 或 Today 帳號', 'Clear search': '清除搜尋', 'No Gmail or Today account matches': '沒有符合的 Gmail 或 Today 帳號',
     },
     'pt-BR': {
       'Today Gmail': 'Today Gmail',
@@ -353,6 +356,7 @@ const I18N = (() => {
       'Pick a Gmail account': 'Escolha uma conta Gmail',
       'All Gmail accounts': 'Todas as contas Gmail',
       'Remove all Today accounts': 'Remover todas as contas Today',
+      'No matches': 'Nenhum resultado', 'Search Gmail or Today account': 'Pesquisar Gmail ou conta Today', 'Clear search': 'Limpar busca', 'No Gmail or Today account matches': 'Nenhum Gmail ou conta Today corresponde',
     },
     ja: {
       'Today Gmail': 'Today Gmail',
@@ -439,6 +443,7 @@ const I18N = (() => {
       'Pick a Gmail account': 'Gmail アカウントを選択',
       'All Gmail accounts': 'すべての Gmail アカウント',
       'Remove all Today accounts': 'すべての Today アカウントを削除',
+      'No matches': '一致なし', 'Search Gmail or Today account': 'Gmail または Today アカウントを検索', 'Clear search': '検索をクリア', 'No Gmail or Today account matches': '一致する Gmail または Today アカウントがありません',
     },
     ko: {
       'Today Gmail': 'Today Gmail',
@@ -525,6 +530,7 @@ const I18N = (() => {
       'Pick a Gmail account': 'Gmail 계정 선택',
       'All Gmail accounts': '모든 Gmail 계정',
       'Remove all Today accounts': '모든 Today 계정 제거',
+      'No matches': '일치 항목 없음', 'Search Gmail or Today account': 'Gmail 또는 Today 계정 검색', 'Clear search': '검색 지우기', 'No Gmail or Today account matches': '일치하는 Gmail 또는 Today 계정이 없습니다',
     },
   };
 
