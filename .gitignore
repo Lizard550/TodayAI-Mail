@@ -4,3 +4,4 @@ database/
 *.zip
 bin/
 login-state.json
+/demo-dist
