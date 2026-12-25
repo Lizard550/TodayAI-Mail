@@ -207,7 +207,7 @@ fn valid_otp(candidate: &str, subject: &str, body: &str) -> Option<String> {
 
 fn valid_url(candidate: &str, body: &str) -> Option<String> {
     let decoded = decode_html_entities(candidate);
-    let url = decoded.trim().trim_end_matches(|ch| matches!(ch, '.' | ',' | ';' | ')' | ']' | '}'));
+    let url = decoded.trim().trim_end_matches(['.', ',', ';', ')', ']', '}']);
     if url.is_empty() || !body.contains(url) || url.chars().any(char::is_whitespace) {
         return None;
     }
@@ -215,7 +215,7 @@ fn valid_url(candidate: &str, body: &str) -> Option<String> {
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
     let host = rest
-        .split(|ch| matches!(ch, '/' | '?' | '#'))
+        .split(['/', '?', '#'])
         .next()
         .unwrap_or_default();
     let host = host.rsplit('@').next().unwrap_or_default();

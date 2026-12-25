@@ -145,12 +145,13 @@ pub fn inbox_prompt(query: &ListQuery) -> String {
 }
 
 pub fn get_prompt(query: &GetQuery) -> String {
-    let mut lines = Vec::new();
-    lines.push("You are Today Gmail, a JSON only mail backend. Use the Gmail connection of this account. Task GET ONE EMAIL. Return ONLY one JSON object with no markdown and no prose.".to_string());
-    lines.push("Schema: {\"ok\":true,\"message\":{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"cc\":\"\",\"subject\":\"\",\"date\":\"\",\"body_text\":\"\",\"attachments\":[],\"truncated\":false,\"otp\":null,\"urls\":[]}}".to_string());
-    lines.push("Rules: return the complete plain text body, never summarize, set truncated true only if the body was cut, never invent data, if no email matches return {\"ok\":false,\"error\":\"not_found\"}.".to_string());
-    lines.push("Extract otp from the subject or body: the verification, login, or one time code exactly as written, 4 to 12 alphanumeric characters, hyphens allowed. Do not use a phone number, date, price, order number, or ordinary word. Use null when there is no such code.".to_string());
-    lines.push("Extract urls from the body: every http or https URL in order of appearance, verification, reset password, and login links first when present. Use an empty array when there is no URL.".to_string());
+    let mut lines = vec![
+        "You are Today Gmail, a JSON only mail backend. Use the Gmail connection of this account. Task GET ONE EMAIL. Return ONLY one JSON object with no markdown and no prose.".to_string(),
+        "Schema: {\"ok\":true,\"message\":{\"id\":\"\",\"from\":\"\",\"to\":\"\",\"cc\":\"\",\"subject\":\"\",\"date\":\"\",\"body_text\":\"\",\"attachments\":[],\"truncated\":false,\"otp\":null,\"urls\":[]}}".to_string(),
+        "Rules: return the complete plain text body, never summarize, set truncated true only if the body was cut, never invent data, if no email matches return {\"ok\":false,\"error\":\"not_found\"}.".to_string(),
+        "Extract otp from the subject or body: the verification, login, or one time code exactly as written, 4 to 12 alphanumeric characters, hyphens allowed. Do not use a phone number, date, price, order number, or ordinary word. Use null when there is no such code.".to_string(),
+        "Extract urls from the body: every http or https URL in order of appearance, verification, reset password, and login links first when present. Use an empty array when there is no URL.".to_string(),
+    ];
     if let Some(id) = &query.id {
         lines.push(format!("Target id: {}", id));
     }

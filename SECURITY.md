@@ -57,6 +57,7 @@ chmod 700 .
 - the default bind is `127.0.0.1`; with an empty `server.api_key` the server refuses a non loopback bind and the tunnel refuses to start, and with an api key set every `/api/*` route requires the `X-API-Key` header
 - an optional `server.readonly_api_key` reaches only the read routes (session, accounts, mail list, direct accounts, inbox and get, models, redacted settings) and gets `403` on login, logout, account refresh and remove, backup and restore, Gmail connect and disconnect, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
 - every `/api/*` call is appended to `database/audit.jsonl` with time, client ip, method, path, which key identity was used (full, readonly or rejected) and the response status; key values, bodies, email content and login codes are never recorded, the file rotates at 1 MiB keeping one previous generation, and `GET /api/audit` (full key only) reads it back
+- the cli runs with local file access, so anyone who can run it on this machine already holds the account map and sessions; backup and restore passwords are prompted without echo, never logged, and only taken from the TODAYAI_BACKUP_PASSWORD environment variable when a script sets it on purpose
 - transport to the upstream is TLS, no openssl dependency
 - the container runs a single static binary with no shell tooling in the layer
 

@@ -61,6 +61,24 @@ make fmt
 make clean
 make size
 
+CLI
+Every panel feature also runs from the terminal, through run.sh or run.bat:
+- ./run.sh accounts            list Today accounts, slots, expiry, last check (map only, no Today call)
+- ./run.sh list                every connected Gmail from the map
+- ./run.sh refresh today-2     re-read one account into the map; no argument refreshes all, one by one
+- ./run.sh remove today-2      remove one account and its session, asks first, --yes skips
+- ./run.sh inbox --to you@gmail.com --from sender@example.com --limit 10 --unread --fresh
+- ./run.sh get <id>            full body of one email; --json on read commands for scripts
+- ./run.sh connect today-1     prints a Google OAuth link, waits, Gmail lands in that account
+- ./run.sh disconnect you@gmail.com
+- ./run.sh backup --out backup.json    password prompted without echo, never logged
+- ./run.sh restore backup.json         replaces current accounts, asks first
+- ./run.sh audit --limit 20    newest audit entries
+- ./run.sh model               selected and available models; ./run.sh model <name> selects
+- ./run.sh probe               check every account session; ./run.sh probe today-1 --chat for one
+Account selectors take the id from accounts, for example today-2, or the Today email.
+Scripts may set TODAYAI_BACKUP_PASSWORD instead of the password prompt.
+
 BACKUP AND RESTORE
 - Account tab, Backup and restore: set a backup password (at least 8 characters), download the encrypted backup file
 - The backup holds the account map and every Today session, sealed with that password only; no api key inside

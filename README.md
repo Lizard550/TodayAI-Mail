@@ -151,7 +151,7 @@ An empty `proxy.txt` means every request to Today AI goes direct.
 
 ## Logging In
 
-One Today AI account is connected at a time. The email must already have Gmail linked inside Today AI itself; this bot only talks to Today AI, it never talks to Google.
+Several Today AI accounts can be connected at once, each holding at most 5 Gmail accounts. Repeat the login with another email to add another account. This bot only talks to Today AI, it never talks to Google.
 
 Step one, request the code:
 
@@ -165,7 +165,7 @@ Step two, submit the code from the inbox:
 ./run.sh login-verify --code 123456
 ```
 
-The session is saved to `database/login-state.json` with owner only file permission. Logging in again with a different email replaces the saved session.
+The session is saved encrypted per account under `database/sessions/`, and the account map in `database/accounts.json` records which Gmail belongs to which Today account. Logging in with a new email adds an account; logging in with a known email refreshes that entry. After a cli login the Gmail list of that account is read once into the map.
 
 The same two steps are available from the panel itself under Account, Connect Today account, without touching the terminal.
 
@@ -212,7 +212,19 @@ Press `Ctrl+C` once to stop the bot cleanly when running in foreground.
 | run | `./run.sh run` | Start the local panel and API in foreground |
 | login | `./run.sh login --email name@example.com` | Send a Today AI sign in code to the given email |
 | login verify | `./run.sh login-verify --code 123456` | Submit the code and save the session |
-| probe | `./run.sh probe` | Check the saved session and send one test chat message |
+| probe | `./run.sh probe [account]` | Check one or every saved Today session, `--chat` adds one test chat message each |
+| accounts | `./run.sh accounts [--json]` | List Today accounts, Gmail slots, expiry state and last check from the map |
+| list | `./run.sh list [--json]` | List every connected Gmail account from the map |
+| refresh | `./run.sh refresh [account]` | Re-read one Today account, or every account one by one, into the map |
+| remove | `./run.sh remove <account> [--yes]` | Remove one Today account and its saved session |
+| inbox | `./run.sh inbox --to you@gmail.com [--from sender@example.com] [--limit 10]` | Read an inbox with subject, since, unread and fresh filters, otp and urls shown |
+| get | `./run.sh get <id>` | Read the full body of one email |
+| connect | `./run.sh connect <account>` | Print a Google OAuth link and wait for the Gmail to land in that Today account |
+| disconnect | `./run.sh disconnect <gmail>` | Disconnect one Gmail account by address or connection id |
+| backup | `./run.sh backup [--out file]` | Write an encrypted backup of the map and every session, password prompted without echo |
+| restore | `./run.sh restore <file>` | Restore an encrypted backup, replacing the current accounts after confirmation |
+| audit | `./run.sh audit [--limit 20]` | Show the newest audit log entries |
+| model | `./run.sh model [name]` | Show the selected and available models, or select one |
 | tunnel | `./run.sh tunnel` | Start a Cloudflare tunnel for the panel |
 | status | `./run.sh status` | Show the current tunnel link if one is live |
 | bg | `./run.sh bg` | Run in background with a log file |
@@ -220,6 +232,8 @@ Press `Ctrl+C` once to stop the bot cleanly when running in foreground.
 | stop | `./run.sh stop` | Stop the running panel |
 | stop tunnel | `./run.sh stop tunnel` | Stop the Cloudflare tunnel only |
 | build | `./run.sh build` | Build the release binary only |
+
+Account selectors accept the local id from the accounts command, for example `today-2`, or the Today account email. Read commands accept `--json` for scripting. The cli calls the same core functions as the panel, so the cached map rules hold: accounts and list never call Today, and the connector api is touched only on login, connect finish, explicit refresh, or hunting a Gmail that is not in the map yet. Backup and restore passwords are prompted without echo and never logged; scripts may set `TODAYAI_BACKUP_PASSWORD` instead. Destructive commands ask first and accept `--yes`.
 
 ---
 
@@ -428,7 +442,8 @@ TodayAI-Mail/
 │   │   ├── model.rs                     # Model list fetch and selection
 │   │   └── session.rs                   # Session file read, write, and pending login state
 │   ├── config.rs                        # Config loader and schema
-│   ├── main.rs                          # Entry point, CLI commands, mode dispatch
+│   ├── cli.rs                           # Terminal commands, same core functions as the panel
+│   ├── main.rs                          # Entry point and mode dispatch
 │   ├── server.rs                        # HTTP routes for the panel and the API
 │   └── web.rs                           # Embedded panel asset server
 ├── .dockerignore
@@ -446,7 +461,7 @@ TodayAI-Mail/
 ├── proxy.txt                             # Proxy list, optional
 ├── README.md                             # This file
 ├── run.bat                               # Windows run helper, same modes as run.sh
-├── run.sh                                # Run helper: build, run, login, login-verify, probe, tunnel, status, bg, screen, stop
+├── run.sh                                # Run helper forwarding every cli command
 └── SECURITY.md                           # Deployment security notes
 ```
 
