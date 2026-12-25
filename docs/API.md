@@ -5,6 +5,14 @@ same port, so one process holds the UI, the api and the request log.
 
 Base url in the examples: `http://127.0.0.1:8787`
 
+## Command line equivalents
+
+Every panel feature also runs from the terminal through the same core
+functions, for example `./run.sh accounts`, `./run.sh inbox --to
+you@gmail.com --limit 10`, `./run.sh connect today-1`, `./run.sh backup`
+and `./run.sh audit`. Read commands accept `--json`. See the run modes
+table in the README for the full list.
+
 ## OpenAPI
 
 The machine readable spec lives in `openapi.yaml` at the repo root and is

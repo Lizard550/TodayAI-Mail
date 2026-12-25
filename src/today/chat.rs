@@ -367,7 +367,7 @@ fn answers(items: &[Canonical], turn: &Turn) -> Vec<Canonical> {
             picked.push((item.created_at, step(index), item.clone()));
         }
     }
-    picked.sort_by(|a, b| (a.1).cmp(&b.1));
+    picked.sort_by_key(|a| a.1);
     picked.into_iter().map(|(_, _, item)| item).collect()
 }
 

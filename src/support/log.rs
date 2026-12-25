@@ -32,5 +32,5 @@ pub fn clean_text(value: &str, fallback: &str) -> String {
 
 pub fn farewell() {
     print!("\r\x1b[K");
-    println!("{}{}{}", R, "Script stopped by user", RESET);
+    println!("{}Script stopped by user{}", R, RESET);
 }

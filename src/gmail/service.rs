@@ -23,6 +23,9 @@ const ACTIVE_SESSIONS: usize = 3;
 /// in the map yet. One account at a time, never a burst.
 const DISCOVERY_PAUSE_SECONDS: u64 = 2;
 
+/// Loaded Today sessions, most recently used last.
+type SessionCache = Arc<Mutex<Vec<(String, Arc<Account>)>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
@@ -31,7 +34,7 @@ pub struct AppState {
     /// this, never the connector api.
     pub registry: Arc<RwLock<Registry>>,
     /// Loaded sessions, most recently used last, capped small.
-    pub sessions: Arc<Mutex<Vec<(String, Arc<Account>)>>>,
+    pub sessions: SessionCache,
     /// One gate per Today account so parallel requests to the same
     /// account queue up instead of bursting, while different accounts
     /// still run side by side.
@@ -78,6 +81,28 @@ impl AppState {
 
     pub fn current_model(&self) -> String {
         self.model.read().unwrap().clone()
+    }
+
+    /// Models the first Today account may use, empty when no account
+    /// is connected or the catalog cannot be read. Shared by the
+    /// models route and the cli model command.
+    pub async fn list_models(&self) -> Vec<String> {
+        if self.connected_email().is_none() {
+            return Vec::new();
+        }
+        let account = match self.current() {
+            Ok(found) => found,
+            Err(_) => return Vec::new(),
+        };
+        match self.client.models(&account).await {
+            Ok(found) => found,
+            Err(err) => {
+                if let Some(id) = self.first_account_id() {
+                    self.note_session_failure(&id, &err);
+                }
+                Vec::new()
+            }
+        }
     }
 
     pub async fn set_model(&self, model: &str) -> AppResult<String> {

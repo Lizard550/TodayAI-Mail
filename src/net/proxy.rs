@@ -8,7 +8,7 @@ pub fn load() -> Option<String> {
 
 pub fn masked(proxy: &str) -> String {
     let value = proxy.split("://").last().unwrap_or(proxy);
-    let after = value.split('@').last().unwrap_or(value);
+    let after = value.split('@').next_back().unwrap_or(value);
     let mut parts = after.split(':');
     let host = parts.next().unwrap_or("");
     let port = parts.next().unwrap_or("");

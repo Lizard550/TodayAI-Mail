@@ -26,19 +26,12 @@ if /i "%ACTION%"=="run" (
   goto :eof
 )
 
-if /i "%ACTION%"=="login" (
-  "%BIN%" login %2 %3
-  goto :eof
-)
-
-if /i "%ACTION%"=="login-verify" (
-  "%BIN%" login-verify %2 %3
-  goto :eof
-)
-
-if /i "%ACTION%"=="probe" (
-  "%BIN%" probe
-  goto :eof
+rem Full cli commands forward every argument to the binary.
+for %%C in (login login-verify accounts list refresh remove inbox get connect disconnect backup restore audit model probe) do (
+  if /i "%ACTION%"=="%%C" (
+    "%BIN%" %*
+    goto :eof
+  )
 )
 
 if /i "%ACTION%"=="tunnel" (
@@ -60,7 +53,7 @@ if /i "%ACTION%"=="bg" (
 if /i "%ACTION%"=="stop" goto :kill
 if /i "%ACTION%"=="kill" goto :kill
 
-echo usage: run.bat build^|run^|login^|login-verify^|probe^|tunnel^|status^|bg^|stop [tunnel]
+echo usage: run.bat build^|run^|login^|login-verify^|accounts^|list^|refresh^|remove^|inbox^|get^|connect^|disconnect^|backup^|restore^|audit^|model^|probe^|tunnel^|status^|bg^|stop [tunnel]
 goto :eof
 
 :kill

@@ -50,6 +50,7 @@ only counts as done when a build or a live check backs it.
 | Ops | Dockerfile and compose | done |
 | Session | passive expired session detection per account, no polling, panel card label and log in again, clear 401 session_expired for its Gmail until fresh login | done |
 | Security | encrypted backup and restore of map plus sessions under a backup password, PBKDF2 HMAC SHA256 600000 iterations, ChaCha20 Poly1305, full key only, wrong password changes nothing | done |
+| Ops | full cli at panel parity: accounts, list, refresh, remove, inbox, get, connect, disconnect, backup, restore, audit, model, probe per account, json output, passwords prompted without echo | done |
 | Ops | config edited from the panel | next |
 
 ## Next in line
