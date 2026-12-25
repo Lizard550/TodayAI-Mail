@@ -42,8 +42,6 @@ const Store = (() => {
     }
   }
 
-  // The account map comes from the server file, so loading it never
-  // makes the server call Today. Tab switches render from this state.
   async function loadAccounts() {
     try {
       const data = await GmailAPI.listAccounts();
