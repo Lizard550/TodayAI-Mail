@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "todayaimail"
+version = "0.1.0"
+description = "Python client for a running TodayAI Mail server, read Gmail and one time codes through its API"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "Yuurisandesu" }]
+keywords = ["gmail", "otp", "email", "api", "client"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications :: Email",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Yuurisan-N1/TodayAI-Mail"
+Repository = "https://github.com/Yuurisan-N1/TodayAI-Mail"
+Documentation = "https://github.com/Yuurisan-N1/TodayAI-Mail/blob/main/docs/API.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+todayaimail = ["py.typed"]

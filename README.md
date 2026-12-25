@@ -33,6 +33,7 @@
 - [Using the API](#using-the-api)
 - [Web Panel](#web-panel)
 - [Interactive Demo](#interactive-demo)
+- [Python SDK](#python-sdk)
 - [Features](#features)
 - [File Structure](#file-structure)
 - [Disclaimer](#disclaimer)
@@ -354,6 +355,26 @@ real account is involved, and state resets on reload.
 See [demo/README.md](demo/README.md) for how it is assembled and the
 one time GitHub Pages settings step that publishes it.
 
+---
+
+## Python SDK
+
+A thin Python client lives in [sdk/python](sdk/python), so a bot can read mail and grab a verification code without writing HTTP calls and JSON parsing from scratch. The Rust server stays the backend with the sessions and the account map; the package only speaks its API with the api key header attached and returns the replies as plain dictionaries. It installs with no extra dependency, the standard library does all the work.
+
+```bash
+pip install todayaimail
+```
+
+```python
+from todayaimail import TodayAIMail
+
+mail = TodayAIMail("http://127.0.0.1:8787", api_key="your password")
+code = mail.latest_otp(from_="security@example.com", to="you@gmail.com")
+print(code)
+```
+
+Inbox filters, full message reads, account listing, Gmail connect and disconnect, backup and restore, the audit trail and model switching are all wrapped, with typed errors for a wrong key, a rate limit and an expired Today session. See [sdk/python/README.md](sdk/python/README.md) for the full guide.
+
 ## Features
 
 ### Today AI Login
@@ -425,6 +446,8 @@ TodayAI-Mail/
 │           ├── main.js                  # Panel state, routing, and event handling
 │           ├── prefs.js                 # Panel theme and language persistence
 │           └── store.js                 # Shared panel state store
+├── sdk/
+│   └── python/                         # Python client package, pip install todayaimail
 ├── docs/
 │   └── API.md                           # Full API reference for every route
 ├── openapi.yaml                         # OpenAPI 3.0 spec, served at /openapi.yaml with Swagger UI at /docs
