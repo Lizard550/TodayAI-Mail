@@ -51,18 +51,6 @@ pub struct TodayAccount {
 }
 
 impl TodayAccount {
-    pub fn slots_used(&self) -> i64 {
-        self.current_google_accounts
-            .unwrap_or(self.gmail.len() as i64)
-    }
-
-    pub fn has_free_slot(&self) -> bool {
-        match self.max_google_accounts {
-            Some(max) => self.slots_used() < max,
-            None => true,
-        }
-    }
-
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -85,10 +73,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub fn load() -> Registry {
-        Self::load_from(Path::new(crate::support::consts::ACCOUNTS_FILE))
-    }
-
     pub fn load_from(path: &Path) -> Registry {
         std::fs::read_to_string(path)
             .ok()
