@@ -47,6 +47,15 @@ const GmailAPI = (() => {
       try { data = JSON.parse(text); } catch (_) { data = null; }
     }
 
+    // A dead Today session also answers 401, but asking for the api
+    // key would be wrong there. Only a missing or wrong key prompts.
+    if (res.status === 401 && data && data.error === 'session_expired') {
+      const err = new Error(data.detail || 'session_expired');
+      err.status = 401;
+      err.code = 'session_expired';
+      err.payload = data;
+      throw err;
+    }
     if (res.status === 401 && !retried) {
       if (Date.now() - cancelAt < 1200) throw authError();
       let entered = '';
@@ -159,6 +168,14 @@ const GmailAPI = (() => {
     return call('POST', '/api/model', { model });
   }
 
+  function createBackup(password) {
+    return call('POST', '/api/backup', { password });
+  }
+
+  function restoreBackup(password, backup) {
+    return call('POST', '/api/restore', { password, backup });
+  }
+
   function runSample(sample, body) {
     if (sample.method === 'POST') return call('POST', sample.path, body || {});
     return call('GET', sample.path);
@@ -169,7 +186,7 @@ const GmailAPI = (() => {
     mailList, listAccounts, refreshAccount, removeAccount,
     mailDirectAccounts, mailDirectConnect, mailDirectConnectStatus,
     mailDirectDisconnect, mailGet, listLogs, clearLogs,
-    settings, listModels, setModel, runSample,
+    settings, listModels, setModel, runSample, createBackup, restoreBackup,
   };
 })();
 

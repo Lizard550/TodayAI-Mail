@@ -316,6 +316,109 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/backup:
+    post:
+      tags: [Session]
+      summary: Create an encrypted backup of accounts and sessions
+      description: |
+        Full key only, the readonly key gets 403. Seals the account
+        map and every saved Today session into one versioned backup
+        envelope under a password chosen for the backup alone, derived
+        with PBKDF2 HMAC SHA256 and encrypted with ChaCha20 Poly1305.
+        The password is never stored or logged, and the backup carries
+        no api key, readonly key or config secret. Save the backup
+        field as a JSON file. If the password is forgotten the backup
+        cannot be opened.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+      responses:
+        '200':
+          description: Backup envelope ready to save as a file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, filename, created_at, accounts, backup]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  filename:
+                    type: string
+                    example: todayai-mail-backup.json
+                  created_at:
+                    type: string
+                  accounts:
+                    type: integer
+                  backup:
+                    $ref: '#/components/schemas/BackupEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/restore:
+    post:
+      tags: [Session]
+      summary: Restore accounts and sessions from an encrypted backup
+      description: |
+        Full key only, the readonly key gets 403. Opens the backup
+        envelope with its password and replaces the current account
+        map and sessions, writing sessions back encrypted under this
+        machine api key. A wrong password or damaged file is refused
+        before anything on disk changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, backup]
+              properties:
+                password:
+                  type: string
+                  format: password
+                backup:
+                  description: The backup envelope object, or the raw backup file text
+                  oneOf:
+                    - $ref: '#/components/schemas/BackupEnvelope'
+                    - type: string
+      responses:
+        '200':
+          description: Accounts restored from the backup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, accounts, gmail_accounts]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  accounts:
+                    type: integer
+                  gmail_accounts:
+                    type: array
+                    items:
+                      type: string
+                      format: email
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/mail/list:
     post:
       tags: [Mail]
@@ -1086,7 +1189,7 @@ components:
           description: True when answered from the map without a connector call
     TodayAccount:
       type: object
-      required: [id, email, gmail_accounts, connections, limits, last_checked]
+      required: [id, email, gmail_accounts, connections, limits, last_checked, session_expired, session_expired_at]
       properties:
         id:
           type: string
@@ -1134,6 +1237,44 @@ components:
           nullable: true
           description: When this entry was last read from Today, null when never checked, for example right after migration
           example: '2026-12-25T07:00:00+08:00'
+        session_expired:
+          type: boolean
+          description: True after Today itself rejected this account session, detected passively from a failed call with no polling. Mail requests for its Gmail then answer 401 session_expired until the account logs in again
+          example: false
+        session_expired_at:
+          type: string
+          nullable: true
+          description: When the session was marked expired, null while the session is alive
+    BackupEnvelope:
+      type: object
+      required: [format, v, created_at, kdf, iterations, salt, nonce, alg, ciphertext]
+      properties:
+        format:
+          type: string
+          example: todayai-mail-backup
+        v:
+          type: integer
+          example: 1
+        created_at:
+          type: string
+        kdf:
+          type: string
+          example: pbkdf2-hmac-sha256
+        iterations:
+          type: integer
+          example: 600000
+        salt:
+          type: string
+          description: Hex encoded random salt
+        nonce:
+          type: string
+          description: Hex encoded random nonce
+        alg:
+          type: string
+          example: chacha20poly1305
+        ciphertext:
+          type: string
+          description: Hex encoded sealed account map and sessions
     MailMeta:
       type: object
       required: [id, from, to, subject, date, snippet, unread, otp, urls]

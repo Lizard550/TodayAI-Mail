@@ -8,6 +8,7 @@ pub enum AppError {
     Io(String),
     Upstream(String),
     Auth(String),
+    SessionExpired(String),
     NotFound(String),
 }
 
@@ -22,6 +23,7 @@ impl fmt::Display for AppError {
             AppError::Io(msg) => write!(f, "{}", msg),
             AppError::Upstream(msg) => write!(f, "{}", msg),
             AppError::Auth(msg) => write!(f, "{}", msg),
+            AppError::SessionExpired(msg) => write!(f, "{}", msg),
             AppError::NotFound(msg) => write!(f, "{}", msg),
         }
     }
@@ -48,6 +50,15 @@ impl AppError {
     pub fn auth(msg: String) -> Self {
         AppError::Auth(msg)
     }
+    /// Today itself rejected the saved session cookie or token. Kept
+    /// apart from Auth so the server can mark that one account expired
+    /// and the panel does not mistake it for a missing api key.
+    pub fn session_expired(msg: String) -> Self {
+        AppError::SessionExpired(msg)
+    }
+    pub fn is_session_expired(&self) -> bool {
+        matches!(self, AppError::SessionExpired(_))
+    }
     pub fn not_found(msg: String) -> Self {
         AppError::NotFound(msg)
     }
@@ -59,6 +70,7 @@ impl AppError {
             AppError::Io(_) => "io_error",
             AppError::Upstream(_) => "today_error",
             AppError::Auth(_) => "auth_error",
+            AppError::SessionExpired(_) => "session_expired",
             AppError::NotFound(_) => "not_found",
         }
     }

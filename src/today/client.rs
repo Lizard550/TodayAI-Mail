@@ -141,7 +141,10 @@ impl Client {
             }
             if !status.is_success() {
                 if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-                    return Err(AppError::auth(format!(
+                    // The cookie itself was refused, not a network or
+                    // rate limit problem. This is the passive signal
+                    // that this account session has expired.
+                    return Err(AppError::session_expired(format!(
                         "the token endpoint rejected the session cookie with status {}",
                         status.as_u16()
                     )));
@@ -209,6 +212,13 @@ impl Client {
         let status = response.status().as_u16();
         let text = response.text().await.unwrap_or_default();
         let mut value = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+        if session_rejected(status, &value) {
+            account.clear_token();
+            return Err(AppError::session_expired(format!(
+                "the Today connector api rejected the session with status {}",
+                status
+            )));
+        }
         if status >= 400 && value.is_null() {
             value = json!({ "_raw": text });
         } else if status >= 400 {
@@ -317,11 +327,21 @@ impl Client {
             let status = response.status().as_u16();
             let text = response.text().await.unwrap_or_default();
             if status == 401 && !refreshed {
+                // The cached bearer token may simply be stale. Drop it
+                // and retry once with a fresh token before believing
+                // the session itself is dead.
                 refreshed = true;
                 account.clear_token();
                 continue;
             }
             let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if session_rejected(status, &value) {
+                account.clear_token();
+                return Err(AppError::session_expired(format!(
+                    "the Today api rejected the session with status {}",
+                    status
+                )));
+            }
             return Ok((status, value));
         }
     }
@@ -387,4 +407,60 @@ pub fn device_id(cookie: &str) -> String {
 pub fn stable_key(parts: &[&str]) -> String {
     let joined = parts.join("|");
     format!("m_{:016x}", stable_hash(joined.as_bytes()))
+}
+
+/// Whether a Today answer proves the saved session is dead. A plain
+/// 401 always counts. A 403 only counts when the body names an auth
+/// problem, so a permission or plan refusal never marks an account
+/// expired, and network failures and 429 rate limits never reach here.
+fn session_rejected(status: u16, value: &Value) -> bool {
+    if status == 401 {
+        return true;
+    }
+    if status != 403 {
+        return false;
+    }
+    let mut text = String::new();
+    for pointer in ["/error/code", "/error/message", "/code", "/message", "/_raw"] {
+        if let Some(found) = value.pointer(pointer).and_then(Value::as_str) {
+            text.push_str(&found.to_lowercase());
+            text.push(' ');
+        }
+    }
+    [
+        "unauthorized",
+        "session_expired",
+        "session expired",
+        "invalid_session",
+        "invalid session",
+        "token_expired",
+        "token expired",
+        "not_authenticated",
+        "authentication required",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_auth_answers_mark_a_session_rejected() {
+        assert!(session_rejected(401, &Value::Null));
+        assert!(session_rejected(
+            403,
+            &json!({ "error": { "code": "session_expired" } })
+        ));
+        // Plan or permission refusals, rate limits and server errors
+        // must never mark an account expired.
+        assert!(!session_rejected(
+            403,
+            &json!({ "error": { "code": "plan_required" } })
+        ));
+        assert!(!session_rejected(429, &json!({ "error": { "code": "rate_limited" } })));
+        assert!(!session_rejected(500, &Value::Null));
+        assert!(!session_rejected(200, &Value::Null));
+    }
 }

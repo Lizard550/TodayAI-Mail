@@ -61,6 +61,18 @@ make fmt
 make clean
 make size
 
+BACKUP AND RESTORE
+- Account tab, Backup and restore: set a backup password (at least 8 characters), download the encrypted backup file
+- The backup holds the account map and every Today session, sealed with that password only; no api key inside
+- Restore on any machine with the file plus password; it replaces the current accounts and sessions, the panel asks first
+- Forgotten backup password means the backup cannot be opened, there is no recovery
+- Copying the database folder alone does not move accounts to a machine with a different api_key, use the backup
+
+EXPIRED SESSIONS
+- No polling: when Today rejects one account session during a call, that card is marked Session expired
+- Use Log in again on that card, the email is filled in; other accounts keep working
+- Mail for that account answers session_expired until the fresh login
+
 NOTES
 - The Gmail list comes from the cached map in database/accounts.json, opening the panel never calls Today. Connect Gmail from the card of the Today account it should land in, a full card disables its connect button. Refresh on a card re-reads just that account
 - Each message read opens a fresh Today conversation and sends only the fixed prompt

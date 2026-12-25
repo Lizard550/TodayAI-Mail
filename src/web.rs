@@ -172,6 +172,8 @@ mod tests {
             "/api/accounts:",
             "/api/accounts/refresh:",
             "/api/accounts/remove:",
+            "/api/backup:",
+            "/api/restore:",
             "/api/mail/list:",
             "/api/mail/direct/accounts:",
             "/api/mail/direct/connect:",

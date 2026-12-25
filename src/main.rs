@@ -1,4 +1,5 @@
 mod accounts;
+mod backup;
 mod config;
 mod gmail;
 mod net;
@@ -117,6 +118,7 @@ async fn run() -> AppResult<()> {
             let stored = auth::build_session(&email, &normal, &uid);
             let mut registry = crate::accounts::migrate_legacy_session(&cfg.server.api_key);
             let id = registry.upsert_today(&stored.email);
+            registry.clear_session_expired(&id);
             registry.save()?;
             crate::accounts::save_account_session(&id, &stored, &cfg.server.api_key)?;
             lg("The Today session was verified and saved as one account in the map");

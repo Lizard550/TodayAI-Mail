@@ -189,12 +189,12 @@
     }
   }
 
-  function otpModal(onDone) {
+  function otpModal(onDone, prefillEmail) {
     const m = UI.modal({
       title: I18N.t('Connect Today account'),
       sub: I18N.t('OTP is sent by Today'),
       content:
-        UI.field('f-email', I18N.t('Account'), '', { type: 'email', placeholder: 'name@example.com', autocomplete: 'email' }) +
+        UI.field('f-email', I18N.t('Account'), prefillEmail || '', { type: 'email', placeholder: 'name@example.com', autocomplete: 'email' }) +
         '<div style="margin-top:14px" id="otp-slot"></div>',
       footer:
         '<button class="btn btn-ghost" data-close>' + UI.esc(I18N.t('Close')) + '</button>' +
@@ -338,11 +338,20 @@
       '<button class="acct-head" type="button" data-toggle-account="' + UI.esc(acct.id) + '"' +
         ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="acct-body-' + UI.esc(acct.id) + '">' +
         '<span class="acct-title">' + UI.esc(acctEmail) + '</span>' +
+        (acct.session_expired
+          ? '<span class="tag tag-expired">' + UI.esc(I18N.t('Session expired')) + '</span>'
+          : '') +
         '<span class="tag">' + UI.esc(slotText) + '</span>' +
         '<span class="acct-caret" aria-hidden="true">' + UI.icon('chevron', 'ico-sm') + '</span>' +
       '</button>' +
       '<div class="acct-body" id="acct-body-' + UI.esc(acct.id) + '" data-open="' + (open ? '1' : '0') + '">' +
         '<div class="acct-body-inner"' + (open ? '' : ' inert') + '>' +
+          (acct.session_expired
+            ? '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Session expired')) + '</div>' +
+              '<div class="d">' + UI.esc(I18N.t('This Today session has expired. Log in again to keep reading its Gmail.')) + '</div></div>' +
+              '<div class="v ctl"><button class="btn btn-primary" type="button" data-relogin-account="' + UI.esc(acct.email || '') + '">' +
+              UI.icon('user') + UI.esc(I18N.t('Log in again')) + '</button></div></div>'
+            : '') +
           '<div class="srow quota-row"><div class="d">' + UI.esc(checkedLabel(acct)) + '</div>' +
             '<div class="v ctl">' +
               '<button class="btn btn-sm" type="button" data-refresh-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Refresh')) + '" aria-label="' + UI.esc(I18N.t('Refresh')) + '">' +
@@ -392,6 +401,11 @@
         UI.toast(I18N.t('Copied'), 'ok');
       });
     });
+    main.querySelectorAll('[data-relogin-account]').forEach((button) => {
+      button.addEventListener('click', () => {
+        otpModal(null, button.getAttribute('data-relogin-account') || '');
+      });
+    });
     main.querySelectorAll('[data-refresh-account]').forEach((button) => {
       button.addEventListener('click', async () => {
         button.disabled = true;
@@ -402,6 +416,8 @@
           renderView();
         } catch (err) {
           button.disabled = false;
+          await Store.loadAccounts();
+          renderView();
           UI.toast(err.message, 'err');
         }
       });
@@ -810,6 +826,28 @@
         '</div>' +
       '</header>' +
       accountsCardsHtml(true) +
+      '<section class="panel lg" style="margin-bottom:20px">' +
+        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Backup and restore')) + '</span></div>' +
+        '<div class="srow"><div class="d">' +
+          UI.esc(I18N.t('Download an encrypted backup of every Today account and session, or restore one on this machine.')) +
+          ' ' + UI.esc(I18N.t('If the backup password is forgotten, the backup cannot be opened.')) +
+        '</div></div>' +
+        '<div class="field-pair">' +
+          UI.field('backup-password', I18N.t('Backup password'), '', { type: 'password', autocomplete: 'new-password' }) +
+          UI.field('backup-password-repeat', I18N.t('Repeat backup password'), '', { type: 'password', autocomplete: 'new-password' }) +
+        '</div>' +
+        '<div class="btn-row">' +
+          '<button class="btn btn-primary" type="button" data-act="backup-download">' + UI.icon('copy') + UI.esc(I18N.t('Download backup')) + '</button>' +
+        '</div>' +
+        '<div class="field-pair">' +
+          '<div class="field"><label for="restore-file">' + UI.esc(I18N.t('Backup file')) + '</label>' +
+            '<input class="input" id="restore-file" type="file" accept=".json,application/json"></div>' +
+          UI.field('restore-password', I18N.t('Backup password'), '', { type: 'password', autocomplete: 'current-password' }) +
+        '</div>' +
+        '<div class="srow"><div class="d">' + UI.esc(I18N.t('Restore replaces the current Today accounts and sessions.')) + '</div>' +
+          '<div class="v ctl"><button class="btn btn-danger" type="button" data-act="backup-restore">' +
+          UI.icon('refresh') + UI.esc(I18N.t('Restore backup')) + '</button></div></div>' +
+      '</section>' +
       '<section class="panel lg">' +
         '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Session')) + '</span>' +
           '<span class="state' + (s.session.connected ? '' : ' cool') + '">' +
@@ -838,6 +876,78 @@
       });
     }
     bindAccountCards(main);
+
+    const backupDownload = main.querySelector('[data-act="backup-download"]');
+    if (backupDownload) {
+      backupDownload.addEventListener('click', async () => {
+        const password = (document.getElementById('backup-password') || {}).value || '';
+        const repeat = (document.getElementById('backup-password-repeat') || {}).value || '';
+        if (password.length < 8) {
+          UI.toast(I18N.t('Backup password needs at least 8 characters'), 'warn');
+          return;
+        }
+        if (password !== repeat) {
+          UI.toast(I18N.t('Passwords do not match'), 'warn');
+          return;
+        }
+        backupDownload.disabled = true;
+        try {
+          const data = await GmailAPI.createBackup(password);
+          const blob = new Blob([JSON.stringify(data.backup, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = data.filename || 'todayai-mail-backup.json';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          UI.toast(I18N.t('Backup downloaded'), 'ok');
+        } catch (err) {
+          UI.toast(err.message, 'err');
+        }
+        backupDownload.disabled = false;
+      });
+    }
+    const backupRestore = main.querySelector('[data-act="backup-restore"]');
+    if (backupRestore) {
+      backupRestore.addEventListener('click', async () => {
+        const fileInput = document.getElementById('restore-file');
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        if (!file) {
+          UI.toast(I18N.t('Choose a backup file first'), 'warn');
+          return;
+        }
+        const password = (document.getElementById('restore-password') || {}).value || '';
+        if (!password) {
+          UI.toast(I18N.t('Enter the backup password'), 'warn');
+          return;
+        }
+        const yes = await UI.confirm({
+          title: I18N.t('Restore and replace current accounts?'),
+          body: I18N.t('Restore replaces the current Today accounts and sessions.') + ' ' +
+            I18N.t('If the backup password is forgotten, the backup cannot be opened.'),
+          confirmText: I18N.t('Restore backup'),
+          danger: true,
+        });
+        if (!yes) return;
+        backupRestore.disabled = true;
+        try {
+          const text = await file.text();
+          let backup;
+          try { backup = JSON.parse(text); } catch (err) { backup = text; }
+          await GmailAPI.restoreBackup(password, backup);
+          await Store.loadSession();
+          await Store.loadAccounts();
+          await Store.loadModels();
+          UI.toast(I18N.t('Backup restored'), 'ok');
+          renderView();
+        } catch (err) {
+          backupRestore.disabled = false;
+          UI.toast(err.message, 'err');
+        }
+      });
+    }
   }
 
   const SAMPLES = [

@@ -128,7 +128,9 @@ and switch tabs for free. The readonly key may use this route.
         { "email": "you@gmail.com", "connectionId": "...", "provider": "google", "status": "connected", "connectedAt": "2026-12-24T10:00:00Z" }
       ],
       "limits": { "max_google_accounts": 5, "current_google_accounts": 1 },
-      "last_checked": "2026-12-25T07:00:00+08:00"
+      "last_checked": "2026-12-25T07:00:00+08:00",
+      "session_expired": false,
+      "session_expired_at": null
     }
   ],
   "gmail_accounts": ["you@gmail.com"]
@@ -137,6 +139,14 @@ and switch tabs for free. The readonly key may use this route.
 
 `last_checked` is null when an entry has never been read from Today, for
 example right after the old single session migrated into the map.
+`session_expired` turns true passively when Today itself rejects that
+account session during a mail, refresh, connect or disconnect call, with
+`session_expired_at` holding when it failed. There is no polling, and
+network failures or rate limits never set it. While it is true, mail
+requests for that account Gmail answer `401` with error
+`session_expired` and a detail naming the account, instead of a raw
+upstream error. A fresh login for that email, or a successful connector
+check, clears it again.
 
 ### POST /api/accounts/refresh
 
@@ -149,6 +159,35 @@ panel opens.
 
 Full key only. Body `{ "account_id": "today-1" }`. Deletes that map entry
 and its encrypted session file. Other accounts are untouched.
+
+### POST /api/backup
+
+Full key only; the readonly key gets `403`. Body
+`{ "password": "a long backup password" }`, at least 8 characters. Seals
+the account map and every saved Today session into one versioned backup
+envelope under that password alone, derived with PBKDF2 HMAC SHA256 at
+600000 iterations and encrypted with ChaCha20 Poly1305. The password is
+never stored or logged, and no api key, readonly key or config secret is
+inside. Save the `backup` field as a JSON file:
+
+```json
+{ "ok": true, "filename": "todayai-mail-backup.json", "created_at": "2026-12-25T09:00:00+08:00", "accounts": 2, "backup": { "format": "todayai-mail-backup", "v": 1, "kdf": "pbkdf2-hmac-sha256", "iterations": 600000, "salt": "...", "nonce": "...", "alg": "chacha20poly1305", "ciphertext": "..." } }
+```
+
+Session files on disk are encrypted under this machine api key, so this
+backup is the way to move accounts to another machine. If the backup
+password is forgotten, the backup cannot be opened.
+
+### POST /api/restore
+
+Full key only; the readonly key gets `403`. Body
+`{ "password": "...", "backup": { ... } }`, where `backup` is the
+envelope object from the backup file, or the raw file text. The envelope
+is opened and validated first, so a wrong password or damaged file is
+refused with `400` and changes nothing. On success the current account
+map and sessions are replaced, sessions written back encrypted under this
+machine api key, and the answer is
+`{ "ok": true, "accounts": 2, "gmail_accounts": ["you@gmail.com"] }`.
 
 ## Mail
 
