@@ -289,9 +289,6 @@
   }
 
 
-  // Expired cards keep the redesigned card markup untouched: the tag
-  // and the log in again row are added to the rendered card here, so
-  // the card template itself stays exactly as designed.
   function decorateExpiredCards(main) {
     (Store.get().accounts || []).forEach((acct) => {
       if (!acct.session_expired) return;
@@ -580,7 +577,7 @@
     main.innerHTML =
       '<header class="topbar">' +
         '<div><h1>' + UI.esc(I18N.t('Direct')) + '</h1>' +
-        '<p class="sub">' + UI.esc(I18N.t('List Gmail straight from the Today connector api, no model prompt')) + '</p></div>' +
+        '<p class="sub">' + UI.esc(I18N.t('All connected Today accounts and their Gmail, straight from the Today connector api.')) + '</p></div>' +
       '</header>' +
       '<section class="panel lg" style="margin-bottom:20px">' +
         '<div class="srow search-row">' +
@@ -601,7 +598,7 @@
           UI.esc(I18N.t('The list is cached on the server and only refreshed when something changes.')) +
         '</div></div>' +
       '</section>' +
-      '<div id="direct-cards">' + accountsCardsHtml(false, directQuery) + '</div>';
+      '<div id="direct-cards">' + accountsCardsHtml(true, directQuery) + '</div>';
 
     const input = document.getElementById('direct-search');
     const clear = document.getElementById('direct-search-clear');
@@ -613,7 +610,7 @@
       if (count) count.textContent = c.shown + ' / ' + c.total;
     };
     const paint = () => {
-      cards.innerHTML = accountsCardsHtml(false, directQuery);
+      cards.innerHTML = accountsCardsHtml(true, directQuery);
       bindAccountCards(cards);
       updateCount();
     };
@@ -833,67 +830,115 @@
       '<pre class="code detail-body">' + UI.esc(mail.body_text || '') + '</pre>';
   }
 
-  function renderAccount(main) {
-    const s = Store.get();
-    main.innerHTML =
-      '<header class="topbar">' +
-        '<div><h1>' + UI.esc(I18N.t('Account')) + '</h1>' +
-        '<p class="sub">' + UI.esc(I18N.t('Each Today account holds up to five Gmail accounts. Add another Today account when the slots run out.')) + '</p></div>' +
-        '<div class="topbar-actions">' +
-          '<button class="btn btn-primary" data-act="add-account">' + UI.icon('plus') + UI.esc(I18N.t('Add Today account')) + '</button>' +
-        '</div>' +
-      '</header>' +
-      accountsCardsHtml(true) +
-      '<section class="panel lg" style="margin-bottom:20px">' +
-        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Backup and restore')) + '</span></div>' +
-        '<div class="srow"><div class="d">' +
-          UI.esc(I18N.t('Download an encrypted backup of every Today account and session, or restore one on this machine.')) +
-          ' ' + UI.esc(I18N.t('If the backup password is forgotten, the backup cannot be opened.')) +
-        '</div></div>' +
-        '<div class="field-pair">' +
-          UI.field('backup-password', I18N.t('Backup password'), '', { type: 'password', autocomplete: 'new-password' }) +
-          UI.field('backup-password-repeat', I18N.t('Repeat backup password'), '', { type: 'password', autocomplete: 'new-password' }) +
-        '</div>' +
-        '<div class="btn-row">' +
-          '<button class="btn btn-primary" type="button" data-act="backup-download">' + UI.icon('copy') + UI.esc(I18N.t('Download backup')) + '</button>' +
-        '</div>' +
-        '<div class="field-pair">' +
-          '<div class="field"><label for="restore-file">' + UI.esc(I18N.t('Backup file')) + '</label>' +
-            '<input class="input" id="restore-file" type="file" accept=".json,application/json"></div>' +
-          UI.field('restore-password', I18N.t('Backup password'), '', { type: 'password', autocomplete: 'current-password' }) +
-        '</div>' +
-        '<div class="srow"><div class="d">' + UI.esc(I18N.t('Restore replaces the current Today accounts and sessions.')) + '</div>' +
-          '<div class="v ctl"><button class="btn btn-danger" type="button" data-act="backup-restore">' +
-          UI.icon('refresh') + UI.esc(I18N.t('Restore backup')) + '</button></div></div>' +
-      '</section>' +
-      '<section class="panel lg">' +
-        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Session')) + '</span>' +
-          '<span class="state' + (s.session.connected ? '' : ' cool') + '">' +
-          UI.esc(s.session.connected ? I18N.t('Connected') : I18N.t('Not connected yet')) + '</span></div>' +
-        '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Tunnel')) + '</div>' +
-          '<div class="d">' + UI.esc(I18N.t('The list is cached on the server and only refreshed when something changes.')) + '</div></div>' +
-          '<div class="v">' + (s.session.tunnel
-            ? '<div class="link-copy"><a class="btn btn-sm site-link" href="' + UI.esc(s.session.tunnel.url) + '" target="_blank" rel="noopener noreferrer">' +
-              UI.esc(s.session.tunnel.url) + '</a>' +
-              '<button class="btn btn-sm" id="account-copy-link" type="button" title="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button></div>'
-            : '-') + '</div></div>' +
-        (s.session.connected
-          ? '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Remove all Today accounts')) + '</div></div>' +
-            '<div class="v ctl"><button class="btn btn-danger" data-act="disconnect-all">' + UI.icon('x') + UI.esc(I18N.t('Disconnect')) + '</button></div></div>'
-          : '') +
-      '</section>';
+  function formatSize(bytes) {
+    if (bytes == null) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
 
-    main.querySelector('[data-act="add-account"]').addEventListener('click', () => otpModal(null));
-    const disconnectAll = main.querySelector('[data-act="disconnect-all"]');
-    if (disconnectAll) disconnectAll.addEventListener('click', disconnectSession);
-    const accountCopy = document.getElementById('account-copy-link');
-    if (accountCopy) {
-      accountCopy.addEventListener('click', () => {
-        UI.copyText((s.session.tunnel && s.session.tunnel.url) || '', accountCopy);
-        UI.toast(I18N.t('Tunnel link copied'), 'ok');
+  function pwField(id, label, placeholder, autocomplete) {
+    return '<div class="field"><label for="' + id + '">' + UI.esc(label) + '</label>' +
+      '<div class="pw"><input class="input" id="' + id + '" type="password" placeholder="' + UI.esc(placeholder || '') + '"' +
+        ' autocomplete="' + UI.esc(autocomplete || 'off') + '" spellcheck="false" autocapitalize="off">' +
+        '<button class="pw-eye" type="button" data-eye="' + id + '" aria-label="' + UI.esc(I18N.t('Show password')) + '" aria-pressed="false">' +
+        UI.icon('eye') + '</button></div></div>';
+  }
+
+  function bindPasswordEyes(main) {
+    main.querySelectorAll('[data-eye]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const input = document.getElementById(button.getAttribute('data-eye'));
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        button.innerHTML = UI.icon(show ? 'eyeOff' : 'eye');
+        button.setAttribute('aria-pressed', String(show));
+        button.setAttribute('aria-label', I18N.t(show ? 'Hide password' : 'Show password'));
+        input.focus({ preventScroll: true });
       });
+    });
+  }
+
+  function bindBackup(main) {
+    bindPasswordEyes(main);
+
+    const drop = document.getElementById('restore-drop');
+    const fileInput = document.getElementById('restore-file');
+    const clearBtn = document.getElementById('restore-clear');
+    const ico = document.getElementById('restore-drop-ico');
+    const title = document.getElementById('restore-drop-title');
+    const sub = document.getElementById('restore-drop-sub');
+    let restoreFile = null;
+
+    const setFile = (file) => {
+      if (!drop) return;
+      if (!file) {
+        restoreFile = null;
+        drop.classList.remove('has-file');
+        if (clearBtn) clearBtn.hidden = true;
+        if (ico) ico.innerHTML = UI.icon('upload');
+        if (title) title.textContent = I18N.t('Drag and drop the backup file here');
+        if (sub) sub.textContent = I18N.t('or click to browse for a .json backup');
+        return;
+      }
+      if (!/\.json$/i.test(file.name || '') && file.type !== 'application/json') {
+        UI.toast(I18N.t('Choose a .json backup file'), 'warn');
+        return;
+      }
+      restoreFile = file;
+      drop.classList.add('has-file');
+      if (clearBtn) clearBtn.hidden = false;
+      if (ico) ico.innerHTML = UI.icon('file');
+      if (title) title.textContent = file.name;
+      if (sub) sub.textContent = formatSize(file.size) + ' · ' + I18N.t('Click to replace');
+    };
+
+    if (drop && fileInput) {
+      drop.addEventListener('click', (e) => {
+        if (e.target === fileInput || e.target.closest('.drop-clear')) return;
+        fileInput.click();
+      });
+      drop.addEventListener('keydown', (e) => {
+        if (e.target !== drop) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      fileInput.addEventListener('change', () => setFile(fileInput.files && fileInput.files[0]));
+      if (clearBtn) {
+        clearBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          fileInput.value = '';
+          setFile(null);
+        });
+      }
+      const enter = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        drop.classList.add('is-over');
+      };
+      const leave = (e) => {
+        if (e.relatedTarget && drop.contains(e.relatedTarget)) return;
+        drop.classList.remove('is-over');
+      };
+      drop.addEventListener('dragenter', enter);
+      drop.addEventListener('dragover', enter);
+      drop.addEventListener('dragleave', leave);
+      drop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        drop.classList.remove('is-over');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) setFile(file);
+      });
+      if (!window.__tgDropGuard) {
+        window.__tgDropGuard = true;
+        window.addEventListener('dragover', (e) => e.preventDefault());
+        window.addEventListener('drop', (e) => e.preventDefault());
+      }
     }
-    bindAccountCards(main);
 
     const backupDownload = main.querySelector('[data-act="backup-download"]');
     if (backupDownload) {
@@ -927,11 +972,11 @@
         backupDownload.disabled = false;
       });
     }
+
     const backupRestore = main.querySelector('[data-act="backup-restore"]');
     if (backupRestore) {
       backupRestore.addEventListener('click', async () => {
-        const fileInput = document.getElementById('restore-file');
-        const file = fileInput && fileInput.files && fileInput.files[0];
+        const file = restoreFile || (fileInput && fileInput.files && fileInput.files[0]);
         if (!file) {
           UI.toast(I18N.t('Choose a backup file first'), 'warn');
           return;
@@ -966,6 +1011,88 @@
         }
       });
     }
+  }
+
+  function renderAccount(main) {
+    const s = Store.get();
+    main.innerHTML =
+      '<header class="topbar">' +
+        '<div><h1>' + UI.esc(I18N.t('Account')) + '</h1>' +
+        '<p class="sub">' + UI.esc(I18N.t('Back up or restore this machine and manage the Today session.')) + '</p></div>' +
+        '<div class="topbar-actions">' +
+          '<button class="btn btn-primary" data-act="add-account">' + UI.icon('plus') + UI.esc(I18N.t('Add Today account')) + '</button>' +
+        '</div>' +
+      '</header>' +
+      '<section class="panel lg backup-panel" style="margin-bottom:20px">' +
+        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Backup and restore')) + '</span>' +
+          '<span class="tag">' + UI.esc(I18N.t('Encrypted')) + '</span></div>' +
+        '<div class="backup-body">' +
+          '<div class="backup-block">' +
+            '<div class="bb-head">' +
+              '<span class="bb-ico">' + UI.icon('download') + '</span>' +
+              '<div><div class="bb-title">' + UI.esc(I18N.t('Download backup')) + '</div>' +
+                '<div class="bb-sub">' + UI.esc(I18N.t('Create an encrypted file of every Today account and session.')) + '</div></div>' +
+            '</div>' +
+            '<div class="bb-fields two">' +
+              pwField('backup-password', I18N.t('Backup password'), '', 'new-password') +
+              pwField('backup-password-repeat', I18N.t('Repeat backup password'), '', 'new-password') +
+            '</div>' +
+            '<div class="bb-foot">' +
+              '<span class="bb-note">' + UI.esc(I18N.t('At least 8 characters. Without it the backup cannot be opened.')) + '</span>' +
+              '<button class="btn btn-primary" type="button" data-act="backup-download">' + UI.icon('download') + UI.esc(I18N.t('Download backup')) + '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="backup-block">' +
+            '<div class="bb-head">' +
+              '<span class="bb-ico">' + UI.icon('upload') + '</span>' +
+              '<div><div class="bb-title">' + UI.esc(I18N.t('Restore backup')) + '</div>' +
+                '<div class="bb-sub">' + UI.esc(I18N.t('Replace the current Today accounts and sessions with this file.')) + '</div></div>' +
+            '</div>' +
+            '<div class="drop" id="restore-drop" role="button" tabindex="0" aria-label="' + UI.esc(I18N.t('Drag and drop the backup file here')) + '">' +
+              '<input class="drop-input" id="restore-file" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">' +
+              '<span class="drop-ico" id="restore-drop-ico">' + UI.icon('upload') + '</span>' +
+              '<span class="drop-title" id="restore-drop-title">' + UI.esc(I18N.t('Drag and drop the backup file here')) + '</span>' +
+              '<span class="drop-sub" id="restore-drop-sub">' + UI.esc(I18N.t('or click to browse for a .json backup')) + '</span>' +
+              '<button class="drop-clear" id="restore-clear" type="button" hidden aria-label="' + UI.esc(I18N.t('Remove file')) + '">' + UI.icon('x', 'ico-sm') + '</button>' +
+            '</div>' +
+            '<div class="bb-fields one">' +
+              pwField('restore-password', I18N.t('Backup password'), '', 'current-password') +
+            '</div>' +
+            '<div class="bb-foot">' +
+              '<span class="bb-note">' + UI.esc(I18N.t('Restoring replaces the current accounts on this machine.')) + '</span>' +
+              '<button class="btn btn-danger" type="button" data-act="backup-restore">' + UI.icon('refresh') + UI.esc(I18N.t('Restore backup')) + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+      '<section class="panel lg">' +
+        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Session')) + '</span>' +
+          '<span class="state' + (s.session.connected ? '' : ' cool') + '">' +
+          UI.esc(s.session.connected ? I18N.t('Connected') : I18N.t('Not connected yet')) + '</span></div>' +
+        '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Tunnel')) + '</div>' +
+          '<div class="d">' + UI.esc(I18N.t('One Today account only. The session cookie is stored on the server.')) + '</div></div>' +
+          '<div class="v">' + (s.session.tunnel
+            ? '<div class="link-copy"><a class="btn btn-sm site-link" href="' + UI.esc(s.session.tunnel.url) + '" target="_blank" rel="noopener noreferrer">' +
+              UI.esc(s.session.tunnel.url) + '</a>' +
+              '<button class="btn btn-sm" id="account-copy-link" type="button" title="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button></div>'
+            : '-') + '</div></div>' +
+        (s.session.connected
+          ? '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Remove all Today accounts')) + '</div></div>' +
+            '<div class="v ctl"><button class="btn btn-danger" data-act="disconnect-all">' + UI.icon('x') + UI.esc(I18N.t('Disconnect')) + '</button></div></div>'
+          : '') +
+      '</section>';
+
+    main.querySelector('[data-act="add-account"]').addEventListener('click', () => otpModal(null));
+    const disconnectAll = main.querySelector('[data-act="disconnect-all"]');
+    if (disconnectAll) disconnectAll.addEventListener('click', disconnectSession);
+    const accountCopy = document.getElementById('account-copy-link');
+    if (accountCopy) {
+      accountCopy.addEventListener('click', () => {
+        UI.copyText((s.session.tunnel && s.session.tunnel.url) || '', accountCopy);
+        UI.toast(I18N.t('Tunnel link copied'), 'ok');
+      });
+    }
+    bindBackup(main);
   }
 
   const SAMPLES = [
