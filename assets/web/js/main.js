@@ -5,6 +5,28 @@
   let logTimer = null;
   let shellKeyHandler = null;
   let shellResizeHandler = null;
+  let directQuery = '';
+  const collapsedAccounts = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('tg.collapsed') || '[]');
+      return new Set(Array.isArray(raw) ? raw : []);
+    } catch (err) {
+      return new Set();
+    }
+  })();
+
+  function isCollapsed(id) {
+    return collapsedAccounts.has(String(id));
+  }
+
+  function setCollapsed(id, on) {
+    const key = String(id);
+    if (on) collapsedAccounts.add(key);
+    else collapsedAccounts.delete(key);
+    try {
+      localStorage.setItem('tg.collapsed', JSON.stringify(Array.from(collapsedAccounts)));
+    } catch (err) {}
+  }
 
   function mountShell() {
     lastView = '';
@@ -274,13 +296,18 @@
     return I18N.t('Last checked') + ' ' + d.toLocaleString();
   }
 
-  // One card per Today account. Connect Gmail always belongs to the
-  // card it sits on, a full card disables its connect button, and the
-  // list comes from the cached server map so rendering a card never
-  // makes the server call Today.
-  function accountCard(acct, withRemove) {
+  function accountCard(acct, withRemove, opts) {
+    opts = opts || {};
     const slot = slotInfo(acct);
-    const rows = acct.connections || [];
+    const id = String(acct.id);
+    const acctEmail = String(acct.email || acct.id || '');
+    const all = acct.connections || [];
+    const q = String(opts.query || '').trim().toLowerCase();
+    const acctHit = !!q && acctEmail.toLowerCase().includes(q);
+    const rows = q && !acctHit
+      ? all.filter((row) => String(row.email || '').toLowerCase().includes(q))
+      : all;
+    const open = q ? true : !isCollapsed(id);
     const slotText = slot.max != null
       ? slot.used + ' / ' + slot.max + ' ' + I18N.t('Gmail slots used')
       : String(rows.length);
@@ -307,33 +334,58 @@
           '</div>';
         }).join('')
       : '<div class="srow"><div class="d">' + UI.esc(I18N.t('No Gmail accounts connected')) + '</div></div>';
-    return '<section class="panel lg" style="margin-bottom:20px">' +
-      '<div class="panel-head"><span class="ph-title">' + UI.esc(acct.email || acct.id) + '</span>' +
-        '<span class="tag">' + UI.esc(slotText) + '</span></div>' +
-      '<div class="srow quota-row"><div class="d">' + UI.esc(checkedLabel(acct)) + '</div>' +
-        '<div class="v ctl">' +
-          '<button class="btn btn-sm" type="button" data-refresh-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Refresh')) + '" aria-label="' + UI.esc(I18N.t('Refresh')) + '">' +
-            UI.icon('refresh', 'ico-sm') + UI.esc(I18N.t('Refresh')) + '</button>' +
-          (withRemove
-            ? '<button class="btn btn-sm btn-danger" type="button" data-remove-account="' + UI.esc(acct.id) + '" data-email="' + UI.esc(acct.email || '') + '">' +
-              UI.icon('trash', 'ico-sm') + UI.esc(I18N.t('Remove Today account')) + '</button>'
-            : '') +
-        '</div></div>' +
-      gmailRows +
-      '<div class="srow"><div><div class="d">' +
-        UI.esc(slot.full ? I18N.t('Slots full') : I18N.t('Connect Gmail into this Today account')) +
-      '</div></div>' +
-      '<div class="v ctl">' +
-        '<button class="btn btn-primary" type="button" data-connect-gmail="' + UI.esc(acct.id) + '"' +
-          (slot.full ? ' disabled' : '') + '>' +
-          UI.icon('plus') + UI.esc(I18N.t('Connect Gmail')) + '</button>' +
-      '</div></div>' +
-      '<div class="srow"><div class="d connect-box" id="connect-box-' + UI.esc(acct.id) + '">' +
-        UI.esc(I18N.t('Connect Gmail to generate a sign in link.')) + '</div></div>' +
+    return '<section class="panel lg acct-card" style="margin-bottom:20px">' +
+      '<button class="acct-head" type="button" data-toggle-account="' + UI.esc(acct.id) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="acct-body-' + UI.esc(acct.id) + '">' +
+        '<span class="acct-title">' + UI.esc(acctEmail) + '</span>' +
+        '<span class="tag">' + UI.esc(slotText) + '</span>' +
+        '<span class="acct-caret" aria-hidden="true">' + UI.icon('chevron', 'ico-sm') + '</span>' +
+      '</button>' +
+      '<div class="acct-body" id="acct-body-' + UI.esc(acct.id) + '" data-open="' + (open ? '1' : '0') + '">' +
+        '<div class="acct-body-inner"' + (open ? '' : ' inert') + '>' +
+          '<div class="srow quota-row"><div class="d">' + UI.esc(checkedLabel(acct)) + '</div>' +
+            '<div class="v ctl">' +
+              '<button class="btn btn-sm" type="button" data-refresh-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Refresh')) + '" aria-label="' + UI.esc(I18N.t('Refresh')) + '">' +
+                UI.icon('refresh', 'ico-sm') + UI.esc(I18N.t('Refresh')) + '</button>' +
+              (withRemove
+                ? '<button class="btn btn-sm btn-danger" type="button" data-remove-account="' + UI.esc(acct.id) + '" data-email="' + UI.esc(acct.email || '') + '">' +
+                  UI.icon('trash', 'ico-sm') + UI.esc(I18N.t('Remove Today account')) + '</button>'
+                : '') +
+            '</div></div>' +
+          gmailRows +
+          '<div class="srow"><div><div class="d">' +
+            UI.esc(slot.full ? I18N.t('Slots full') : I18N.t('Connect Gmail into this Today account')) +
+          '</div></div>' +
+          '<div class="v ctl">' +
+            '<button class="btn btn-primary" type="button" data-connect-gmail="' + UI.esc(acct.id) + '"' +
+              (slot.full ? ' disabled' : '') + '>' +
+              UI.icon('plus') + UI.esc(I18N.t('Connect Gmail')) + '</button>' +
+          '</div></div>' +
+          '<div class="srow"><div class="d connect-box" id="connect-box-' + UI.esc(acct.id) + '">' +
+            UI.esc(I18N.t('Connect Gmail to generate a sign in link.')) + '</div></div>' +
+        '</div>' +
+      '</div>' +
     '</section>';
   }
 
   function bindAccountCards(main) {
+    main.querySelectorAll('[data-toggle-account]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const id = button.getAttribute('data-toggle-account');
+        const card = button.closest('.acct-card');
+        const body = card && card.querySelector('.acct-body');
+        if (!body) return;
+        const open = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        body.dataset.open = open ? '1' : '0';
+        const inner = body.querySelector('.acct-body-inner');
+        if (inner) {
+          if (open) inner.removeAttribute('inert');
+          else inner.setAttribute('inert', '');
+        }
+        setCollapsed(id, !open);
+      });
+    });
     main.querySelectorAll('[data-copy]').forEach((button) => {
       button.addEventListener('click', () => {
         UI.copyText(button.getAttribute('data-copy'), button);
@@ -438,6 +490,7 @@
                   ? I18N.t('Connected') + ' ' + status.email
                   : I18N.t('Connected');
                 UI.toast(I18N.t('Connected'), 'ok');
+                setCollapsed(accountId, false);
                 await Store.loadAccounts();
                 renderView();
               } else {
@@ -455,13 +508,38 @@
     });
   }
 
-  function accountsCardsHtml(withRemove) {
+  function accountsCardsHtml(withRemove, query) {
     const accounts = Store.get().accounts || [];
     if (!accounts.length) {
       return '<section class="panel lg"><div class="srow"><div class="d">' +
         UI.esc(I18N.t('No Today account yet')) + '</div></div></section>';
     }
-    return accounts.map((acct) => accountCard(acct, withRemove)).join('');
+    const q = String(query || '').trim().toLowerCase();
+    const visible = accounts.filter((acct) => {
+      if (!q) return true;
+      const email = String(acct.email || acct.id || '').toLowerCase();
+      if (email.includes(q)) return true;
+      return (acct.connections || []).some((row) => String(row.email || '').toLowerCase().includes(q));
+    });
+    if (!visible.length) {
+      return '<section class="panel lg"><div class="srow"><div class="d">' +
+        UI.esc(I18N.t('No Gmail or Today account matches')) + '</div></div></section>';
+    }
+    return visible.map((acct) => accountCard(acct, withRemove, { query: q })).join('');
+  }
+
+  function gmailCounts(query) {
+    const q = String(query || '').trim().toLowerCase();
+    let total = 0;
+    let shown = 0;
+    (Store.get().accounts || []).forEach((acct) => {
+      const acctHit = !!q && String(acct.email || acct.id || '').toLowerCase().includes(q);
+      (acct.connections || []).forEach((row) => {
+        total += 1;
+        if (!q || acctHit || String(row.email || '').toLowerCase().includes(q)) shown += 1;
+      });
+    });
+    return { total: total, shown: shown };
   }
 
   function renderDirect(main) {
@@ -471,21 +549,70 @@
         '<p class="sub">' + UI.esc(I18N.t('List Gmail straight from the Today connector api, no model prompt')) + '</p></div>' +
       '</header>' +
       '<section class="panel lg" style="margin-bottom:20px">' +
+        '<div class="srow search-row">' +
+          '<div class="search-field">' +
+            '<span class="search-ico" aria-hidden="true">' + UI.icon('search', 'ico-sm') + '</span>' +
+            '<input class="input search-input" id="direct-search" type="text"' +
+              ' placeholder="' + UI.esc(I18N.t('Search Gmail or Today account')) + '"' +
+              ' aria-label="' + UI.esc(I18N.t('Search Gmail or Today account')) + '"' +
+              ' autocomplete="off" autocapitalize="off" spellcheck="false"' +
+              ' value="' + UI.esc(directQuery) + '">' +
+            '<button class="search-clear" id="direct-search-clear" type="button"' +
+              ' aria-label="' + UI.esc(I18N.t('Clear search')) + '"' + (directQuery ? '' : ' hidden') + '>' +
+              UI.icon('x', 'ico-sm') + '</button>' +
+          '</div>' +
+          '<span class="tag" id="direct-search-count"></span>' +
+        '</div>' +
         '<div class="srow"><div class="d">' +
           UI.esc(I18N.t('The list is cached on the server and only refreshed when something changes.')) +
         '</div></div>' +
       '</section>' +
-      accountsCardsHtml(false);
-    bindAccountCards(main);
+      '<div id="direct-cards">' + accountsCardsHtml(false, directQuery) + '</div>';
+
+    const input = document.getElementById('direct-search');
+    const clear = document.getElementById('direct-search-clear');
+    const cards = document.getElementById('direct-cards');
+    const count = document.getElementById('direct-search-count');
+
+    const updateCount = () => {
+      const c = gmailCounts(directQuery);
+      if (count) count.textContent = c.shown + ' / ' + c.total;
+    };
+    const paint = () => {
+      cards.innerHTML = accountsCardsHtml(false, directQuery);
+      bindAccountCards(cards);
+      updateCount();
+    };
+
+    let timer = null;
+    input.addEventListener('input', () => {
+      directQuery = input.value;
+      clear.hidden = !directQuery;
+      clearTimeout(timer);
+      timer = setTimeout(paint, 90);
+    });
+    clear.addEventListener('click', () => {
+      directQuery = '';
+      input.value = '';
+      clear.hidden = true;
+      paint();
+      input.focus();
+    });
+
+    bindAccountCards(cards);
+    updateCount();
   }
 
-  // Every Gmail from every Today account, grouped by its Today
-  // account in the label, from the cached map.
   function gmailOptions() {
     const options = [['', I18N.t('Pick a Gmail account')]];
+    const seen = {};
     (Store.get().accounts || []).forEach((acct) => {
       (acct.connections || []).forEach((row) => {
-        if (row.email) options.push([row.email, row.email + ' · ' + (acct.email || acct.id)]);
+        const email = String(row.email || '');
+        const key = email.toLowerCase();
+        if (!email || seen[key]) return;
+        seen[key] = true;
+        options.push([email, email]);
       });
     });
     return options;
@@ -507,7 +634,7 @@
         '</div>' +
         '<div class="field-pair">' +
           UI.field('f-from', I18N.t('From'), '', { placeholder: I18N.t('Filter by sender') }) +
-          UI.field('f-to', I18N.t('To'), '', { options: gmailOptions() }) +
+          UI.field('f-to', I18N.t('To'), '', { options: gmailOptions(), search: true }) +
         '</div>' +
         '<div class="field-pair">' +
           UI.field('f-limit', I18N.t('Limit'), '10', { type: 'number' }) +
