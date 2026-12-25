@@ -48,12 +48,14 @@ only counts as done when a build or a live check backs it.
 | Ops | `run.sh` and `run.bat` with the same subcommands | done |
 | Ops | release workflow, 6 targets, full bundle | done |
 | Ops | Dockerfile and compose | done |
+| Session | passive expired session detection per account, no polling, panel card label and log in again, clear 401 session_expired for its Gmail until fresh login | done |
+| Security | encrypted backup and restore of map plus sessions under a backup password, PBKDF2 HMAC SHA256 600000 iterations, ChaCha20 Poly1305, full key only, wrong password changes nothing | done |
 | Ops | config edited from the panel | next |
 
 ## Next in line
 
 1. config edits from the panel with a restart notice
-3. log export for a date range
+2. log export for a date range
 
 ## Not planned
 

@@ -86,7 +86,15 @@ impl AppState {
             return Err(AppError::config(String::from("the model name is empty")));
         }
         let account = self.current()?;
-        let selected = self.client.select_model(&account, trimmed).await?;
+        let selected = match self.client.select_model(&account, trimmed).await {
+            Ok(selected) => selected,
+            Err(err) => {
+                if let Some(id) = self.first_account_id() {
+                    self.note_session_failure(&id, &err);
+                }
+                return Err(err);
+            }
+        };
         *self.model.write().unwrap() = selected.clone();
         save_model(&selected);
         Ok(selected)
@@ -158,6 +166,36 @@ impl AppState {
             .clone()
     }
 
+    /// Passive dead session detection. When Today itself rejects one
+    /// account session, mark that entry in the map so the panel can
+    /// show it and mail requests answer clearly. Network failures and
+    /// rate limits are different error kinds and never mark anything.
+    pub fn note_session_failure(&self, id: &str, err: &AppError) {
+        if !err.is_session_expired() {
+            return;
+        }
+        let mut registry = self.registry.write().unwrap();
+        if registry.mark_session_expired(id, chrono::Local::now().to_rfc3339()) {
+            let _ = registry.save();
+        }
+    }
+
+    /// Clear error for mail requests that would hit an account whose
+    /// session Today already rejected, instead of a raw upstream error
+    /// or another doomed call to Today.
+    fn ensure_session_alive(&self, id: &str) -> AppResult<()> {
+        let registry = self.registry.read().unwrap();
+        if let Some(account) = registry.get(id) {
+            if account.session_expired {
+                return Err(AppError::session_expired(format!(
+                    "the Today session for {} has expired, log in again from the panel",
+                    account.email
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Save a freshly verified Today session as an account in the map.
     /// Logging in with an email that already exists refreshes that
     /// entry instead of adding a duplicate. Returns the account id.
@@ -165,6 +203,8 @@ impl AppState {
         let id = {
             let mut registry = self.registry.write().unwrap();
             let id = registry.upsert_today(&stored.email);
+            // A fresh login is exactly how an expired session heals.
+            registry.clear_session_expired(&id);
             registry.save()?;
             id
         };
@@ -278,7 +318,13 @@ impl AppState {
         let account = self.account_for(id)?;
         let gate = self.gate(id);
         let _held = gate.lock().await;
-        let (status, value) = self.client.connector_accounts(&account).await?;
+        let (status, value) = match self.client.connector_accounts(&account).await {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(id, &err);
+                return Err(err);
+            }
+        };
         if status >= 400 {
             return Err(AppError::upstream(format!(
                 "the Today connector api answered status {}",
@@ -339,7 +385,13 @@ impl AppState {
     pub async fn direct_connect_start(&self, account_id: Option<&str>) -> AppResult<Value> {
         let id = self.target_account_id(account_id)?;
         let account = self.account_for(&id)?;
-        let (status, value) = self.client.oauth_start(&account).await?;
+        let (status, value) = match self.client.oauth_start(&account).await {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(&id, &err);
+                return Err(err);
+            }
+        };
         if status >= 400 {
             return Err(AppError::upstream(format!(
                 "the Today connector oauth answered status {}",
@@ -373,7 +425,13 @@ impl AppState {
             .map(Ok)
             .unwrap_or_else(|| self.target_account_id(None))?;
         let account = self.account_for(&id)?;
-        let (status, value) = self.client.oauth_status(&account, state).await?;
+        let (status, value) = match self.client.oauth_status(&account, state).await {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(&id, &err);
+                return Err(err);
+            }
+        };
         if status >= 400 {
             return Err(AppError::upstream(format!(
                 "the Today connector oauth status answered {} with {}",
@@ -429,10 +487,17 @@ impl AppState {
             (None, given) => self.target_account_id(given)?,
         };
         let account = self.account_for(&id)?;
-        let (status, value) = self
+        let (status, value) = match self
             .client
             .gmail_disconnect(&account, connection_id)
-            .await?;
+            .await
+        {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(&id, &err);
+                return Err(err);
+            }
+        };
         if status >= 400 {
             return Err(AppError::upstream(format!(
                 "the Today connector disconnect answered status {}",
@@ -578,6 +643,7 @@ impl AppState {
             return self.direct_accounts_json(None, false).await;
         }
         let owner = self.route_gmail(query.to.as_deref()).await?;
+        self.ensure_session_alive(&owner)?;
         let account = self.account_for(&owner)?;
         let key = format!("list:{}", query.cache_key());
         if query.fresh != Some(true) {
@@ -587,11 +653,22 @@ impl AppState {
         }
         let gate = self.gate(&owner);
         let _held = gate.lock().await;
-        self.client
+        if let Err(err) = self
+            .client
             .ensure_selected(&account, &self.current_model())
-            .await?;
+            .await
+        {
+            self.note_session_failure(&owner, &err);
+            return Err(err);
+        }
         let prompt = inbox_prompt(&query);
-        let first = self.client.ask(&account, &prompt).await?;
+        let first = match self.client.ask(&account, &prompt).await {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(&owner, &err);
+                return Err(err);
+            }
+        };
         let parsed = parse_list(&first);
         let mut messages: Vec<MailMeta> = parsed?;
         for message in messages.iter_mut() {
@@ -658,20 +735,39 @@ impl AppState {
             Some(id) if self.registry.read().unwrap().get(id).is_some() => id.to_string(),
             _ => self.route_gmail(resolved.to.as_deref()).await?,
         };
+        self.ensure_session_alive(&owner)?;
         let account = self.account_for(&owner)?;
         let gate = self.gate(&owner);
         let _held = gate.lock().await;
-        self.client
+        if let Err(err) = self
+            .client
             .ensure_selected(&account, &self.current_model())
-            .await?;
+            .await
+        {
+            self.note_session_failure(&owner, &err);
+            return Err(err);
+        }
         let prompt = get_prompt(&resolved);
-        let first = self.client.ask(&account, &prompt).await?;
+        let first = match self.client.ask(&account, &prompt).await {
+            Ok(found) => found,
+            Err(err) => {
+                self.note_session_failure(&owner, &err);
+                return Err(err);
+            }
+        };
         let mut parsed = parse_get(&first);
         if let Err(AppError::Json(_)) = parsed {
-            let second = self
+            let second = match self
                 .client
                 .ask(&account, &repair_prompt(&prompt, &first))
-                .await?;
+                .await
+            {
+                Ok(found) => found,
+                Err(err) => {
+                    self.note_session_failure(&owner, &err);
+                    return Err(err);
+                }
+            };
             parsed = parse_get(&second);
         }
         let mut message: MailFull = parsed?;
@@ -684,6 +780,93 @@ impl AppState {
             .unwrap()
             .put(key, out.clone(), self.cfg.mail.detail_cache_seconds);
         Ok(out)
+    }
+
+    /// Seal the account map and every session into one backup file
+    /// under a password chosen for the backup alone. Fails loudly when
+    /// a session file cannot be read, so a backup is never silently
+    /// incomplete. No api key or config secret goes inside.
+    pub fn create_backup(&self, password: &str) -> AppResult<Value> {
+        crate::backup::check_password(password)?;
+        let registry = self.registry.read().unwrap().clone();
+        if registry.is_empty() {
+            return Err(AppError::config(String::from(
+                "there is no Today account to back up yet",
+            )));
+        }
+        let mut sessions = Vec::new();
+        for account in &registry.accounts {
+            let stored =
+                crate::accounts::load_account_session(&account.id, &self.cfg.server.api_key)
+                    .ok_or_else(|| {
+                        AppError::auth(format!(
+                            "the saved session for Today account {} could not be read, so the backup was not created",
+                            account.email
+                        ))
+                    })?;
+            sessions.push(crate::backup::BackupSession {
+                account_id: account.id.clone(),
+                session: stored,
+            });
+        }
+        let created_at = chrono::Local::now().to_rfc3339();
+        let payload = crate::backup::BackupPayload {
+            v: crate::backup::BACKUP_VERSION,
+            created_at: created_at.clone(),
+            registry,
+            sessions,
+        };
+        let envelope = crate::backup::create_backup(&payload, password)?;
+        Ok(json!({
+            "ok": true,
+            "filename": "todayai-mail-backup.json",
+            "created_at": created_at,
+            "accounts": payload.registry.accounts.len(),
+            "backup": envelope,
+        }))
+    }
+
+    /// Replace the account map and sessions with a backup contents.
+    /// The envelope is opened and validated first, so a wrong password
+    /// or damaged file changes nothing. Sessions are written back
+    /// encrypted under this machine api key.
+    pub fn restore_backup(&self, envelope: &crate::backup::BackupEnvelope, password: &str) -> AppResult<Value> {
+        let payload = crate::backup::open_backup(envelope, password)?;
+        let old_ids: Vec<String> = self
+            .registry
+            .read()
+            .unwrap()
+            .accounts
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
+        for entry in &payload.sessions {
+            crate::accounts::save_account_session(
+                &entry.account_id,
+                &entry.session,
+                &self.cfg.server.api_key,
+            )?;
+        }
+        {
+            let mut registry = self.registry.write().unwrap();
+            *registry = payload.registry.clone();
+            registry.save()?;
+        }
+        for id in &old_ids {
+            if payload.registry.get(id).is_none() {
+                crate::accounts::clear_account_session(id);
+            }
+        }
+        self.sessions.lock().unwrap().clear();
+        self.pending_connects.lock().unwrap().clear();
+        self.cache.lock().unwrap().clear();
+        self.index.lock().unwrap().clear();
+        self.save_index();
+        Ok(json!({
+            "ok": true,
+            "accounts": payload.registry.accounts.len(),
+            "gmail_accounts": payload.registry.all_gmail(),
+        }))
     }
 
     pub fn record(&self, method: &str, path: &str, status: u16, ms: u128, note: &str) {

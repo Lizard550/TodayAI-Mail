@@ -502,6 +502,11 @@ a { color: var(--accent-fg); }
   white-space: nowrap;
   text-transform: capitalize;
 }
+.tag-expired {
+  border-color: var(--red-line);
+  background: var(--red-a);
+  color: var(--danger-fg);
+}
 .acct-state.ok {
   border-color: var(--hairline-2);
   background: var(--surface-3);

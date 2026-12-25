@@ -48,6 +48,13 @@ pub struct TodayAccount {
     /// has never been checked, for example right after migration.
     #[serde(default)]
     pub last_checked: Option<String>,
+    /// Set passively when Today itself rejects this account session.
+    /// No polling ever sets it, and a fresh login or a successful
+    /// connector check clears it again.
+    #[serde(default)]
+    pub session_expired: bool,
+    #[serde(default)]
+    pub session_expired_at: Option<String>,
 }
 
 impl TodayAccount {
@@ -62,6 +69,8 @@ impl TodayAccount {
                 "current_google_accounts": self.current_google_accounts,
             },
             "last_checked": self.last_checked,
+            "session_expired": self.session_expired,
+            "session_expired_at": self.session_expired_at,
         })
     }
 }
@@ -217,9 +226,36 @@ impl Registry {
                 account.max_google_accounts = max_google_accounts;
                 account.current_google_accounts = current_google_accounts;
                 account.last_checked = Some(checked_at);
+                // A connector answer proves the session is alive again.
+                account.session_expired = false;
+                account.session_expired_at = None;
                 true
             }
             None => false,
+        }
+    }
+
+    /// Mark one account session expired after Today rejected it.
+    /// Returns true when the entry changed.
+    pub fn mark_session_expired(&mut self, id: &str, at: String) -> bool {
+        match self.get_mut(id) {
+            Some(account) => {
+                account.session_expired = true;
+                account.session_expired_at = Some(at);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn clear_session_expired(&mut self, id: &str) -> bool {
+        match self.get_mut(id) {
+            Some(account) if account.session_expired => {
+                account.session_expired = false;
+                account.session_expired_at = None;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -374,6 +410,26 @@ mod tests {
         assert_eq!(first.current_google_accounts, Some(1));
         assert_eq!(registry.owner_of_gmail("a@gmail.com"), None);
         assert_eq!(registry.remove_connection("conn-a"), None);
+    }
+
+    #[test]
+    fn expired_session_marks_and_clears_per_account() {
+        let mut registry = sample();
+        assert!(registry.mark_session_expired("today-2", String::from("2026-12-25T08:00:00+08:00")));
+        assert!(!registry.get("today-1").unwrap().session_expired);
+        let second = registry.get("today-2").unwrap();
+        assert!(second.session_expired);
+        assert_eq!(second.session_expired_at.as_deref(), Some("2026-12-25T08:00:00+08:00"));
+        assert!(second.to_json()["session_expired"].as_bool().unwrap());
+        // A fresh login clears only that account.
+        assert!(registry.clear_session_expired("today-2"));
+        assert!(!registry.get("today-2").unwrap().session_expired);
+        assert!(!registry.clear_session_expired("today-2"));
+        // A successful connector check also proves the session alive.
+        registry.mark_session_expired("today-1", String::from("2026-12-25T08:05:00+08:00"));
+        registry.apply_connector_answer("today-1", vec![], Some(5), Some(0), String::from("2026-12-25T08:06:00+08:00"));
+        assert!(!registry.get("today-1").unwrap().session_expired);
+        assert!(!registry.mark_session_expired("today-99", String::new()));
     }
 
     #[test]

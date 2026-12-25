@@ -34,6 +34,8 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/api/accounts", get(list_accounts))
         .route("/api/accounts/refresh", post(refresh_account))
         .route("/api/accounts/remove", post(remove_account))
+        .route("/api/backup", post(create_backup))
+        .route("/api/restore", post(restore_backup))
         .route("/api/mail/list", post(mail_list))
         .route("/api/mail/direct/accounts", post(mail_direct_accounts))
         .route("/api/mail/direct/connect", post(mail_direct_connect))
@@ -301,7 +303,7 @@ async fn shutdown_signal() {
 
 fn fail(err: AppError) -> Response {
     let status = match &err {
-        AppError::Auth(_) => StatusCode::UNAUTHORIZED,
+        AppError::Auth(_) | AppError::SessionExpired(_) => StatusCode::UNAUTHORIZED,
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
         AppError::Config(_) | AppError::Json(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
@@ -681,6 +683,84 @@ async fn remove_account(State(state): State<AppState>, Json(body): Json<Value>) 
     }
 }
 
+/// Full key only, like every write route. The password is used to seal
+/// the backup and is never stored or logged.
+async fn create_backup(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    match state.create_backup(password) {
+        Ok(out) => {
+            state.record(
+                "POST",
+                "/api/backup",
+                200,
+                started.elapsed().as_millis(),
+                "an encrypted backup was created",
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/backup",
+                400,
+                started.elapsed().as_millis(),
+                "the backup was not created",
+            );
+            fail(err)
+        }
+    }
+}
+
+/// Full key only. Accepts the backup envelope as an object or as the
+/// raw file text. A wrong password changes nothing.
+async fn restore_backup(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+    let envelope_value = match body.get("backup") {
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    let envelope: crate::backup::BackupEnvelope = match serde_json::from_value(envelope_value) {
+        Ok(found) => found,
+        Err(_) => {
+            state.record(
+                "POST",
+                "/api/restore",
+                400,
+                started.elapsed().as_millis(),
+                "the restore file was not a backup",
+            );
+            return fail(AppError::config(String::from(
+                "this file is not a supported TodayAI Mail backup",
+            )));
+        }
+    };
+    match state.restore_backup(&envelope, password) {
+        Ok(out) => {
+            state.record(
+                "POST",
+                "/api/restore",
+                200,
+                started.elapsed().as_millis(),
+                "accounts were restored from an encrypted backup",
+            );
+            Json(out).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/restore",
+                400,
+                started.elapsed().as_millis(),
+                "the restore was refused",
+            );
+            fail(err)
+        }
+    }
+}
+
 async fn mail_list(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let started = Instant::now();
     match state.list_json(body).await {
@@ -850,8 +930,13 @@ async fn list_models(State(state): State<AppState>) -> Json<Value> {
     let mut models: Vec<String> = Vec::new();
     if state.connected_email().is_some() {
         if let Ok(account) = state.current() {
-            if let Ok(found) = state.client.models(&account).await {
-                models = found;
+            match state.client.models(&account).await {
+                Ok(found) => models = found,
+                Err(err) => {
+                    if let Some(id) = state.first_account_id() {
+                        state.note_session_failure(&id, &err);
+                    }
+                }
             }
         }
     }
@@ -956,6 +1041,8 @@ mod tests {
             ("GET", "/api/audit"),
             ("POST", "/api/accounts/refresh"),
             ("POST", "/api/accounts/remove"),
+            ("POST", "/api/backup"),
+            ("POST", "/api/restore"),
             ("POST", "/api/mail/direct/connect"),
             ("POST", "/api/mail/direct/connect/status"),
             ("POST", "/api/mail/direct/disconnect"),

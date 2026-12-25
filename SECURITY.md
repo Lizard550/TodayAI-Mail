@@ -55,7 +55,7 @@ chmod 700 .
 - the request log stores method, path, status and timing, not the body and not the prompt
 - `requests.jsonl` is created by the process itself, with the process umask
 - the default bind is `127.0.0.1`; with an empty `server.api_key` the server refuses a non loopback bind and the tunnel refuses to start, and with an api key set every `/api/*` route requires the `X-API-Key` header
-- an optional `server.readonly_api_key` reaches only the read routes (session, accounts, mail list, direct accounts, inbox and get, models, redacted settings) and gets `403` on login, logout, account refresh and remove, Gmail connect and disconnect, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
+- an optional `server.readonly_api_key` reaches only the read routes (session, accounts, mail list, direct accounts, inbox and get, models, redacted settings) and gets `403` on login, logout, account refresh and remove, backup and restore, Gmail connect and disconnect, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
 - every `/api/*` call is appended to `database/audit.jsonl` with time, client ip, method, path, which key identity was used (full, readonly or rejected) and the response status; key values, bodies, email content and login codes are never recorded, the file rotates at 1 MiB keeping one previous generation, and `GET /api/audit` (full key only) reads it back
 - transport to the upstream is TLS, no openssl dependency
 - the container runs a single static binary with no shell tooling in the layer
@@ -103,3 +103,23 @@ If the session leaks, rotate in this order:
 2. run `./run.sh stop`, delete `database/login-state.json`
 3. log in again with a fresh code
 4. clear `database/requests.jsonl` if it holds anything private
+
+
+## Encrypted backup
+
+`POST /api/backup` seals the account map and every Today session into one
+versioned file under a password chosen for the backup alone. The key is
+derived with PBKDF2 HMAC SHA256 at 600000 iterations with a random salt,
+and the bundle is encrypted with ChaCha20 Poly1305. The password is never
+stored, never written to the request log or audit log, and the backup
+contains no api key, readonly key or other config secret. Anyone holding
+the file still needs the password, and guessing it offline is deliberately
+expensive; use a long password anyway. `POST /api/restore` replaces the
+current accounts and sessions only after the file opens and validates, so
+a wrong password changes nothing. Both routes need the full key; the
+readonly key gets `403`. A forgotten backup password cannot be recovered.
+
+Expired Today sessions are detected passively: only an answer where Today
+itself rejects a session marks that account `session_expired` in the map.
+No polling checks sessions, and network failures or rate limits never
+mark an account.

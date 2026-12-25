@@ -298,6 +298,8 @@ Other routes:
 | GET | `/api/accounts` | Today accounts with their Gmail grouped, from the cached map, readonly key allowed |
 | POST | `/api/accounts/refresh` | Re-read one Today account from the connector api into the map, full key only |
 | POST | `/api/accounts/remove` | Remove one Today account and its saved session, full key only |
+| POST | `/api/backup` | Encrypted backup of the account map and every session under a backup password, full key only |
+| POST | `/api/restore` | Restore accounts and sessions from an encrypted backup, replacing current data, full key only |
 | POST | `/api/mail/direct/accounts` | Connected Gmail accounts, limits and connection ids, from the cached map, readonly key allowed |
 | POST | `/api/mail/direct/connect` | Start connecting a Gmail account into the Today account named by account_id, full key only |
 | POST | `/api/mail/direct/connect/status` | Poll a Gmail connect flow, full key only |
@@ -320,7 +322,7 @@ through its Authorize button and sends only to this server.
 
 Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to a password only you know: every `/api/*` request then needs it in an `X-API-Key` header, and the panel asks for it once and remembers it in the browser. With an empty api key the server only binds `127.0.0.1` and the tunnel will not start. An optional `server.readonly_api_key` reaches only the read routes and gets `403` on login, logout, model changes, logs and the audit trail. Every `/api/*` call is recorded in `database/audit.jsonl` with time, client ip, method, path, which key identity was used and the status, never the key value or any mail content; read it back with `GET /api/audit` using the full key.
 
-The panel lets you add and remove Today AI accounts, connect Gmail into a specific account card (a full card disables its connect button), browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
+The panel lets you add and remove Today AI accounts, connect Gmail into a specific account card (a full card disables its connect button), see a card marked when its Today session has expired and log that account in again, download or restore an encrypted backup, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
 
 ---
 
@@ -337,6 +339,12 @@ The chat answer is expected back as JSON in a fixed shape. If the first answer c
 
 ### Account Map and List
 `database/accounts.json` is the persistent map of Today accounts, their Gmail connections, slot limits and when each entry was last checked. The panel, the accounts route, an empty body list call and mail routing all read this map, so opening the panel or switching tabs never calls Today. The connector api is only read when a Today account finishes logging in, when a Gmail connect through the panel finishes (only that account is refreshed), or when the operator presses the refresh button on one account card. A disconnect updates the map locally because the connection id is already known. Today allows at most 5 Gmail accounts per Today account, so 100 Gmail accounts means 20 Today accounts in the map, still with no connector call per request. A mail request for a Gmail missing from the map, connected outside the panel for example, checks accounts one by one with a pause between them, stops when found, and writes what it learned back into the map.
+
+### Expired Session Detection
+Detection is passive, with no polling and no extra calls to Today. When a mail, refresh, connect or disconnect call is answered by Today rejecting that account session, the entry is marked `session_expired` in the map with the time it failed. Network failures and rate limits never mark an account. The panel card shows the expired label and a log in again button with the account email filled in, other accounts keep working, and mail requests for that account Gmail answer a clear `401` with error `session_expired` until a fresh login, or a successful connector check, clears the mark.
+
+### Encrypted Backup and Restore
+Session files are encrypted under a key derived from this machine `server.api_key`, so copying the database folder to a machine with a different api key leaves unreadable files. `POST /api/backup` and the Account tab instead seal the account map and every session into one versioned backup file under a password chosen for the backup alone, derived with PBKDF2 HMAC SHA256 at 600000 iterations and encrypted with ChaCha20 Poly1305. The password is never stored or logged and no api key or config secret goes inside. `POST /api/restore` opens the file with its password and replaces the current accounts and sessions, writing sessions back encrypted under this machine api key; a wrong password changes nothing. Both routes are full key only, the readonly key gets `403`. If the backup password is forgotten, the backup cannot be opened.
 
 ### Inbox Search
 Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, the message id, and extracted `otp` and `urls` fields. Optional subject, since, and unread filters narrow the list. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
@@ -393,6 +401,7 @@ TodayAI-Mail/
 │   └── API.md                           # Full API reference for every route
 ├── openapi.yaml                         # OpenAPI 3.0 spec, served at /openapi.yaml with Swagger UI at /docs
 ├── src/
+│   ├── backup.rs                        # Encrypted backup and restore of map and sessions
 │   ├── accounts.rs                      # Persistent Today to Gmail map, routing and legacy migration
 │   ├── gmail/
 │   │   ├── cache.rs                     # Time-based response cache
