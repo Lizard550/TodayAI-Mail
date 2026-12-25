@@ -277,11 +277,63 @@ textarea.input {
 .sel-menu {
   min-width: 0;
   padding: 5px;
-  max-height: min(56vh, 360px);
+  max-height: min(56vh, 380px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sel-opts {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.sel-opts[hidden],
+.sel-empty[hidden] { display: none; }
+.sel-search {
+  position: relative;
+  flex: none;
+  margin-bottom: 4px;
+}
+.sel-search .ico {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--label-3);
+  pointer-events: none;
+}
+.sel-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px 0 32px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: var(--fill);
+  color: var(--label);
+  font-family: inherit;
+  font-size: 12.5px;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.sel-search-input::placeholder { color: var(--label-3); }
+.sel-search-input:focus {
+  outline: none;
+  background: var(--fill-focus);
+  border-color: var(--accent);
+}
+.sel-empty {
+  flex: none;
+  padding: 12px 10px;
+  font-size: 12px;
+  color: var(--label-3);
+  text-align: center;
+}
 .sel-menu button {
+  flex: none;
   width: 100%;
   height: 36px;
   display: flex;
@@ -300,6 +352,7 @@ textarea.input {
     background var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
+.sel-menu button[hidden] { display: none; }
 .sel-menu button:hover,
 .sel-menu button:focus-visible {
   outline: none;
