@@ -47,8 +47,6 @@ const GmailAPI = (() => {
       try { data = JSON.parse(text); } catch (_) { data = null; }
     }
 
-    // A dead Today session also answers 401, but asking for the api
-    // key would be wrong there. Only a missing or wrong key prompts.
     if (res.status === 401 && data && data.error === 'session_expired') {
       const err = new Error(data.detail || 'session_expired');
       err.status = 401;
