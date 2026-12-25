@@ -20,8 +20,9 @@ The panel does not assume:
 
 | secret | where it lives | who can read it |
 | --- | --- | --- |
-| Today session cookie | `database/login-state.json`, encrypted at rest | the panel process, the operator |
+| Today session cookies | `database/sessions/<account-id>.json`, one encrypted file per Today account | the panel process, the operator |
 | local session key | `database/session.key`, only when no api key is set | the panel process, the operator |
+| account map | `database/accounts.json`, Today emails, Gmail addresses, connection ids, slot limits, last checked times, no cookies or keys | the panel process, the operator |
 | api keys | `config.json` (`server.api_key`, `server.readonly_api_key`) | the panel process, the operator |
 | bearer token | memory only, per session | the panel process |
 | proxy url | `proxy.txt` | the panel process, the operator |
@@ -37,12 +38,12 @@ that protects the session file copied on its own, but anyone who can read
 both files can decrypt, so setting an api key is the stronger mode. When
 an api key is set later, the session is re-encrypted under it on next
 load. Changing `server.api_key` to a different value makes the saved
-session unreadable and you log in again with a fresh code. Treat
+sessions unreadable and you log in again with a fresh code. Treat
 `config.json` like a password file, since the api key now also unlocks
 the saved session.
 
 ```bash
-chmod 600 database/login-state.json database/session.key database/audit.jsonl proxy.txt config.json
+chmod 600 database/accounts.json database/sessions/*.json database/session.key database/audit.jsonl proxy.txt config.json
 chmod 700 .
 ```
 
@@ -54,7 +55,7 @@ chmod 700 .
 - the request log stores method, path, status and timing, not the body and not the prompt
 - `requests.jsonl` is created by the process itself, with the process umask
 - the default bind is `127.0.0.1`; with an empty `server.api_key` the server refuses a non loopback bind and the tunnel refuses to start, and with an api key set every `/api/*` route requires the `X-API-Key` header
-- an optional `server.readonly_api_key` reaches only the read routes (session, mail list, direct accounts, inbox and get, models, redacted settings) and gets `403` on login, logout, Gmail connect and disconnect, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
+- an optional `server.readonly_api_key` reaches only the read routes (session, accounts, mail list, direct accounts, inbox and get, models, redacted settings) and gets `403` on login, logout, account refresh and remove, Gmail connect and disconnect, model changes, logs and the audit trail, so it is the key to hand to a bot that only reads mail
 - every `/api/*` call is appended to `database/audit.jsonl` with time, client ip, method, path, which key identity was used (full, readonly or rejected) and the response status; key values, bodies, email content and login codes are never recorded, the file rotates at 1 MiB keeping one previous generation, and `GET /api/audit` (full key only) reads it back
 - transport to the upstream is TLS, no openssl dependency
 - the container runs a single static binary with no shell tooling in the layer

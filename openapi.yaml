@@ -3,11 +3,11 @@ info:
   title: TodayAI-Mail API
   version: 1.0.0
   description: |
-    Local API that reads Gmail through a connected Today AI account.
+    Local API that reads Gmail through one or more connected Today AI accounts. Each Today account holds at most 5 Gmail accounts, so more Gmail means more Today accounts. A persistent map in database/accounts.json records which Gmail belongs to which Today account; the panel and mail routing read that map, and the Today connector api is only called when an account logs in, a Gmail connect finishes, or an operator refreshes one account.
     Every /api route requires the password from server.api_key in
     config.json, sent in the X-API-Key header. An optional
     server.readonly_api_key may be sent instead; it only reaches the
-    read routes (session, mail list, direct accounts, inbox and get,
+    read routes (session, accounts, mail list, direct accounts, inbox and get,
     models, settings); connecting or disconnecting a Gmail account
     through the direct routes stays with the full key
     and gets 403 everywhere else. When api_key is empty the
@@ -126,10 +126,13 @@ paths:
   /api/login/verify:
     post:
       tags: [Session]
-      summary: Verify a login code and save the session
+      summary: Verify a login code and add the Today account
       description: |
-        On success the session is stored on disk with owner only
-        permission and survives a restart. Limited to 10 verify
+        On success the session is stored encrypted per account under
+        database/sessions and survives a restart. Logging in with a new
+        email adds another Today account, logging in with a known email
+        refreshes that entry. The new account Gmail list is read once
+        from the connector api into the account map. Limited to 10 verify
         attempts per email per minute.
       requestBody:
         required: true
@@ -154,7 +157,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, email]
+                required: [ok, email, account_id, accounts]
                 properties:
                   ok:
                     type: boolean
@@ -162,6 +165,13 @@ paths:
                   email:
                     type: string
                     format: email
+                  account_id:
+                    type: string
+                    description: Local id of the Today account in the map
+                    example: today-1
+                  accounts:
+                    type: integer
+                    description: How many Today accounts are in the map
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -175,7 +185,7 @@ paths:
   /api/logout:
     post:
       tags: [Session]
-      summary: Remove the saved Today session
+      summary: Remove every saved Today account
       responses:
         '200':
           description: Session removed
@@ -187,14 +197,133 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/accounts:
+    get:
+      tags: [Session]
+      summary: List Today accounts and their Gmail from the cached map
+      description: |
+        Answered from database/accounts.json, never from the Today
+        connector api, so opening the panel costs no connector calls.
+        The readonly key may use this route. Each entry carries its
+        Gmail connections, slot limits and the last time that account
+        was checked against Today.
+      responses:
+        '200':
+          description: Today accounts grouped with their Gmail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, accounts, gmail_accounts]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  accounts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TodayAccount'
+                  gmail_accounts:
+                    type: array
+                    description: Every Gmail across every Today account
+                    items:
+                      type: string
+                      format: email
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/accounts/refresh:
+    post:
+      tags: [Session]
+      summary: Refresh one Today account entry from the connector api
+      description: |
+        Full key only, the readonly key gets 403. This is the manual
+        refresh button: one connector call for the named account,
+        written back into the map. Nothing refreshes on a timer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id]
+              properties:
+                account_id:
+                  type: string
+                  example: today-1
+      responses:
+        '200':
+          description: The refreshed account entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, account]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  account:
+                    $ref: '#/components/schemas/TodayAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamError'
+  /api/accounts/remove:
+    post:
+      tags: [Session]
+      summary: Remove one Today account and its saved session
+      description: |
+        Full key only, the readonly key gets 403. Deletes the map
+        entry and the encrypted session file for that account. Other
+        accounts are untouched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id]
+              properties:
+                account_id:
+                  type: string
+                  example: today-1
+      responses:
+        '200':
+          description: Account removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, accounts]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  accounts:
+                    type: integer
+                    description: Today accounts left in the map
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/mail/list:
     post:
       tags: [Mail]
       summary: List connected Gmail accounts, or list messages
       description: |
         With an empty object body this lists every Gmail account
-        connected to the Today account through the direct connector
-        api, with no chat prompt and no reply cache. When from or to
+        across every Today account from the cached account map, with
+        no chat prompt and no connector call. When from or to
         is given it lists messages instead, like the inbox route;
         those message replies are cached for
         mail.list_cache_seconds. Send fresh true to bypass that
@@ -235,21 +364,31 @@ paths:
   /api/mail/direct/accounts:
     post:
       tags: [Mail]
-      summary: List connected Gmail accounts through the connector api
+      summary: List connected Gmail accounts from the cached map
       description: |
-        Direct connector call, no chat prompt and no reply cache. The
-        readonly key may use this route. Answers the same shape as an
-        empty body mail list call, including the account limits (Today
-        allows at most 5 Gmail accounts per Today account) and one
-        connection entry per linked account. The connectionId of an
-        entry is what the disconnect route takes.
+        Answered from database/accounts.json with no chat prompt and
+        no connector call, so the panel can open and switch tabs for
+        free. The readonly key may use this route. Send account_id to
+        limit the answer to one Today account. Send refresh true with
+        the full key to re-read that one account from the connector
+        api first; the readonly key can never trigger a refresh.
+        Limits are summed across the selected accounts. The
+        connectionId of an entry is what the disconnect route takes.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: Empty object, no fields are read
+              properties:
+                account_id:
+                  type: string
+                  description: Only this Today account, omit for all
+                  example: today-1
+                refresh:
+                  type: boolean
+                  description: Re-read the named account from Today first, full key only
+                  example: false
             example: {}
       responses:
         '200':
@@ -272,15 +411,23 @@ paths:
         Full key only, the readonly key gets 403. Starts the Today
         connector OAuth flow and answers the authorization url to open
         in a browser plus the state value to poll with the status
-        route. Today allows at most 5 Gmail accounts per Today account.
+        route. The Gmail lands in the Today account named by
+        account_id, the panel sends the id of the card whose connect
+        button was pressed. Without account_id the first account is
+        used. Today allows at most 5 Gmail accounts per Today account.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: Empty object, no fields are read
-            example: {}
+              properties:
+                account_id:
+                  type: string
+                  description: Today account the Gmail connects into
+                  example: today-1
+            example:
+              account_id: today-1
       responses:
         '200':
           description: OAuth authorization url and state
@@ -288,11 +435,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ok, authorization_url, state, expires_in_seconds]
+                required: [ok, account_id, authorization_url, state, expires_in_seconds]
                 properties:
                   ok:
                     type: boolean
                     example: true
+                  account_id:
+                    type: string
+                    example: today-1
                   authorization_url:
                     type: string
                     description: Open this url to approve the Gmail connection
@@ -319,6 +469,8 @@ paths:
         status; done is true once the status leaves the pending states.
         email carries the connected account label once known, and
         error_code and error_message carry the failure when there is one.
+        When the flow finishes cleanly the owning account entry in the
+        map is refreshed once, other accounts are not touched.
       requestBody:
         required: true
         content:
@@ -371,7 +523,8 @@ paths:
       description: |
         Full key only, the readonly key gets 403. Removes the Gmail
         connection named by connectionId, copied from a direct
-        accounts reply.
+        accounts reply. The owning Today account is found in the map
+        and the map is updated locally, with no extra connector call.
       requestBody:
         required: true
         content:
@@ -383,6 +536,10 @@ paths:
                 connectionId:
                   type: string
                   description: Connection id from a direct accounts reply
+                account_id:
+                  type: string
+                  description: Optional, the map already knows the owner
+                  example: today-1
       responses:
         '200':
           description: Connection removed
@@ -406,8 +563,10 @@ paths:
       summary: List messages from a sender in a Gmail inbox
       description: |
         Both from and to are required. Metadata only, newest first.
-        Replies are cached for mail.list_cache_seconds. Send fresh true
-        to bypass the cache, for one time codes.
+        The recipient Gmail is routed through the account map to the
+        Today account that owns it. Replies are cached for
+        mail.list_cache_seconds. Send fresh true to bypass the cache,
+        for one time codes.
       requestBody:
         required: true
         content:
@@ -821,7 +980,7 @@ components:
           example: https://words-and-words.trycloudflare.com
     Session:
       type: object
-      required: [ok, connected, email, tunnel]
+      required: [ok, connected, email, accounts, tunnel]
       properties:
         ok:
           type: boolean
@@ -830,7 +989,10 @@ components:
           type: boolean
         email:
           type: string
-          description: Connected Today account email, empty when none
+          description: First Today account email, empty when none
+        accounts:
+          type: integer
+          description: How many Today accounts are in the map
         tunnel:
           nullable: true
           allOf:
@@ -865,7 +1027,7 @@ components:
           example: true
     GmailAccounts:
       type: object
-      required: [ok, gmail_accounts, limits, connections]
+      required: [ok, gmail_accounts, limits, connections, accounts, cached]
       properties:
         ok:
           type: boolean
@@ -907,6 +1069,71 @@ components:
                 type: string
               connectedAt:
                 type: string
+              today_account_id:
+                type: string
+                description: Local id of the owning Today account
+                example: today-1
+              today_email:
+                type: string
+                description: Email of the owning Today account
+        accounts:
+          type: array
+          description: The selected Today accounts with their Gmail grouped
+          items:
+            $ref: '#/components/schemas/TodayAccount'
+        cached:
+          type: boolean
+          description: True when answered from the map without a connector call
+    TodayAccount:
+      type: object
+      required: [id, email, gmail_accounts, connections, limits, last_checked]
+      properties:
+        id:
+          type: string
+          description: Local stable id, also the session file name
+          example: today-1
+        email:
+          type: string
+          description: Today account email
+        gmail_accounts:
+          type: array
+          items:
+            type: string
+            format: email
+        connections:
+          type: array
+          items:
+            type: object
+            required: [email, connectionId, provider, status, connectedAt]
+            properties:
+              email:
+                type: string
+                format: email
+              connectionId:
+                type: string
+              provider:
+                type: string
+              status:
+                type: string
+              connectedAt:
+                type: string
+        limits:
+          type: object
+          required: [max_google_accounts, current_google_accounts]
+          properties:
+            max_google_accounts:
+              type: integer
+              nullable: true
+              example: 5
+            current_google_accounts:
+              type: integer
+              nullable: true
+              example: 3
+        last_checked:
+          type: string
+          nullable: true
+          description: When this entry was last read from Today, null when never checked, for example right after migration
+          example: '2026-12-25T07:00:00+08:00'
     MailMeta:
       type: object
       required: [id, from, to, subject, date, snippet, unread, otp, urls]

@@ -98,22 +98,40 @@ const GmailAPI = (() => {
     return call('POST', '/api/mail/list', body);
   }
 
-  function mailDirectAccounts() {
-    return call('POST', '/api/mail/direct/accounts', {});
+  function listAccounts() {
+    return call('GET', '/api/accounts');
   }
 
-  function mailDirectConnect() {
-    return call('POST', '/api/mail/direct/connect', {});
+  function refreshAccount(accountId) {
+    return call('POST', '/api/accounts/refresh', { account_id: accountId });
+  }
+
+  function removeAccount(accountId) {
+    return call('POST', '/api/accounts/remove', { account_id: accountId });
+  }
+
+  function mailDirectAccounts(accountId, refresh) {
+    const payload = {};
+    if (accountId) payload.account_id = accountId;
+    if (refresh) payload.refresh = true;
+    return call('POST', '/api/mail/direct/accounts', payload);
+  }
+
+  function mailDirectConnect(accountId) {
+    const payload = {};
+    if (accountId) payload.account_id = accountId;
+    return call('POST', '/api/mail/direct/connect', payload);
   }
 
   function mailDirectConnectStatus(state) {
     return call('POST', '/api/mail/direct/connect/status', { state });
   }
 
-  function mailDirectDisconnect(connectionId, email) {
+  function mailDirectDisconnect(connectionId, email, accountId) {
     const payload = {};
     if (connectionId) payload.connectionId = connectionId;
     if (email) payload.email = email;
+    if (accountId) payload.account_id = accountId;
     return call('POST', '/api/mail/direct/disconnect', payload);
   }
 
@@ -148,7 +166,8 @@ const GmailAPI = (() => {
 
   return {
     call, session, sendOtp, verifyOtp, logout,
-    mailList, mailDirectAccounts, mailDirectConnect, mailDirectConnectStatus,
+    mailList, listAccounts, refreshAccount, removeAccount,
+    mailDirectAccounts, mailDirectConnect, mailDirectConnectStatus,
     mailDirectDisconnect, mailGet, listLogs, clearLogs,
     settings, listModels, setModel, runSample,
   };

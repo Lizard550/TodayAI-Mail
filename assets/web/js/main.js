@@ -219,6 +219,7 @@
         await GmailAPI.verifyOtp(current, code.value.trim());
         m.close();
         await Store.loadSession();
+        await Store.loadAccounts();
         await Store.loadModels();
         UI.toast(I18N.t('Today account connected as ') + current, 'ok');
         if (onDone) onDone();
@@ -247,6 +248,7 @@
     try {
       await GmailAPI.logout();
       await Store.loadSession();
+      await Store.loadAccounts();
       await Store.loadModels();
       UI.toast(I18N.t('Today session removed'), 'ok');
       renderView();
@@ -255,199 +257,238 @@
     }
   }
 
+
+  function slotInfo(acct) {
+    const limits = acct.limits || {};
+    const used = limits.current_google_accounts != null
+      ? limits.current_google_accounts
+      : (acct.connections || []).length;
+    const max = limits.max_google_accounts;
+    return { used: used, max: max, full: max != null && used >= max };
+  }
+
+  function checkedLabel(acct) {
+    if (!acct.last_checked) return I18N.t('Not checked yet');
+    const d = new Date(acct.last_checked);
+    if (isNaN(d.getTime())) return I18N.t('Last checked') + ' ' + acct.last_checked;
+    return I18N.t('Last checked') + ' ' + d.toLocaleString();
+  }
+
+  // One card per Today account. Connect Gmail always belongs to the
+  // card it sits on, a full card disables its connect button, and the
+  // list comes from the cached server map so rendering a card never
+  // makes the server call Today.
+  function accountCard(acct, withRemove) {
+    const slot = slotInfo(acct);
+    const rows = acct.connections || [];
+    const slotText = slot.max != null
+      ? slot.used + ' / ' + slot.max + ' ' + I18N.t('Gmail slots used')
+      : String(rows.length);
+    const gmailRows = rows.length
+      ? rows.map((row) => {
+          const email = row.email || '';
+          const status = String(row.status || '-');
+          const ok = status.toLowerCase() === 'active' || status.toLowerCase() === 'connected';
+          const conn = String(row.connectionId || '');
+          const initial = (email.trim().charAt(0) || '?').toUpperCase();
+          return '<div class="acct-row">' +
+            '<span class="acct-ava" aria-hidden="true">' + UI.esc(initial) + '</span>' +
+            '<div class="acct-main">' +
+              '<span class="acct-email">' + UI.esc(email || '-') + '</span>' +
+              '<span class="acct-sub">' + UI.esc(I18N.t('Connected Gmail account')) + '</span>' +
+            '</div>' +
+            '<span class="acct-state' + (ok ? ' ok' : '') + '">' + UI.esc(status) + '</span>' +
+            '<div class="acct-acts">' +
+              '<button class="btn btn-sm" type="button" data-copy="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' +
+              UI.icon('copy', 'ico-sm') + '</button>' +
+              '<button class="btn btn-sm btn-danger" type="button" data-disconnect-gmail="' + UI.esc(conn) + '" data-email="' + UI.esc(email) + '" data-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Disconnect Gmail')) + '" aria-label="' + UI.esc(I18N.t('Disconnect Gmail')) + '">' +
+              UI.icon('trash', 'ico-sm') + '</button>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+      : '<div class="srow"><div class="d">' + UI.esc(I18N.t('No Gmail accounts connected')) + '</div></div>';
+    return '<section class="panel lg" style="margin-bottom:20px">' +
+      '<div class="panel-head"><span class="ph-title">' + UI.esc(acct.email || acct.id) + '</span>' +
+        '<span class="tag">' + UI.esc(slotText) + '</span></div>' +
+      '<div class="srow quota-row"><div class="d">' + UI.esc(checkedLabel(acct)) + '</div>' +
+        '<div class="v ctl">' +
+          '<button class="btn btn-sm" type="button" data-refresh-account="' + UI.esc(acct.id) + '" title="' + UI.esc(I18N.t('Refresh')) + '" aria-label="' + UI.esc(I18N.t('Refresh')) + '">' +
+            UI.icon('refresh', 'ico-sm') + UI.esc(I18N.t('Refresh')) + '</button>' +
+          (withRemove
+            ? '<button class="btn btn-sm btn-danger" type="button" data-remove-account="' + UI.esc(acct.id) + '" data-email="' + UI.esc(acct.email || '') + '">' +
+              UI.icon('trash', 'ico-sm') + UI.esc(I18N.t('Remove Today account')) + '</button>'
+            : '') +
+        '</div></div>' +
+      gmailRows +
+      '<div class="srow"><div><div class="d">' +
+        UI.esc(slot.full ? I18N.t('Slots full') : I18N.t('Connect Gmail into this Today account')) +
+      '</div></div>' +
+      '<div class="v ctl">' +
+        '<button class="btn btn-primary" type="button" data-connect-gmail="' + UI.esc(acct.id) + '"' +
+          (slot.full ? ' disabled' : '') + '>' +
+          UI.icon('plus') + UI.esc(I18N.t('Connect Gmail')) + '</button>' +
+      '</div></div>' +
+      '<div class="srow"><div class="d connect-box" id="connect-box-' + UI.esc(acct.id) + '">' +
+        UI.esc(I18N.t('Connect Gmail to generate a sign in link.')) + '</div></div>' +
+    '</section>';
+  }
+
+  function bindAccountCards(main) {
+    main.querySelectorAll('[data-copy]').forEach((button) => {
+      button.addEventListener('click', () => {
+        UI.copyText(button.getAttribute('data-copy'), button);
+        UI.toast(I18N.t('Copied'), 'ok');
+      });
+    });
+    main.querySelectorAll('[data-refresh-account]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          await GmailAPI.refreshAccount(button.getAttribute('data-refresh-account'));
+          await Store.loadAccounts();
+          UI.toast(I18N.t('Account refreshed'), 'ok');
+          renderView();
+        } catch (err) {
+          button.disabled = false;
+          UI.toast(err.message, 'err');
+        }
+      });
+    });
+    main.querySelectorAll('[data-remove-account]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const email = button.getAttribute('data-email') || '';
+        const yes = await UI.confirm({
+          title: I18N.t('Remove Today account'),
+          body: I18N.t('Remove this Today account and its saved session?') + ' ' + email,
+          confirmText: I18N.t('Remove Today account'),
+          danger: true,
+        });
+        if (!yes) return;
+        try {
+          await GmailAPI.removeAccount(button.getAttribute('data-remove-account'));
+          await Store.loadAccounts();
+          await Store.loadSession();
+          UI.toast(I18N.t('Today account removed'), 'ok');
+          renderView();
+        } catch (err) {
+          UI.toast(err.message, 'err');
+        }
+      });
+    });
+    main.querySelectorAll('[data-disconnect-gmail]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const conn = button.getAttribute('data-disconnect-gmail') || '';
+        const email = button.getAttribute('data-email') || conn;
+        const yes = await UI.confirm({
+          title: I18N.t('Disconnect Gmail'),
+          body: I18N.t('Remove this Gmail from the Today account?') + ' ' + email,
+          confirmText: I18N.t('Confirm disconnect'),
+          danger: true,
+        });
+        if (!yes) return;
+        try {
+          button.disabled = true;
+          await GmailAPI.mailDirectDisconnect(conn, email, button.getAttribute('data-account'));
+          await Store.loadAccounts();
+          UI.toast(I18N.t('The Gmail connection was removed'), 'ok');
+          renderView();
+        } catch (err) {
+          button.disabled = false;
+          UI.toast(err.message, 'err');
+        }
+      });
+    });
+    main.querySelectorAll('[data-connect-gmail]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const accountId = button.getAttribute('data-connect-gmail');
+        const box = document.getElementById('connect-box-' + accountId);
+        try {
+          const data = await GmailAPI.mailDirectConnect(accountId);
+          box.innerHTML =
+            '<div>' + UI.esc(I18N.t('Open this link and sign in with the Google account to connect:')) + '</div>' +
+            '<div class="connect-actions">' +
+              '<a class="btn btn-tinted" href="' + UI.esc(data.authorization_url) + '" target="_blank" rel="noreferrer">' + UI.icon('bolt2', 'ico-sm') + UI.esc(I18N.t('Open')) + '</a>' +
+              '<button class="btn btn-sm" data-copy-link type="button" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button>' +
+            '</div><div class="d" data-poll>' + UI.esc(I18N.t('Waiting for the sign in to finish')) + '</div>';
+          box.querySelector('[data-copy-link]').addEventListener('click', (e) => {
+            UI.copyText(data.authorization_url, e.currentTarget);
+            UI.toast(I18N.t('Tunnel link copied'), 'ok');
+          });
+          let tries = 0;
+          const poll = setInterval(async () => {
+            tries += 1;
+            if (tries > 72) {
+              clearInterval(poll);
+              return;
+            }
+            try {
+              const status = await GmailAPI.mailDirectConnectStatus(data.state);
+              const line = box.querySelector('[data-poll]');
+              if (!line) {
+                clearInterval(poll);
+                return;
+              }
+              if (status.done && status.error_code) {
+                clearInterval(poll);
+                line.textContent = status.error_code + ' — ' + (status.error_message || '');
+                UI.toast(status.error_code, 'err');
+              } else if (status.done) {
+                clearInterval(poll);
+                line.textContent = status.email
+                  ? I18N.t('Connected') + ' ' + status.email
+                  : I18N.t('Connected');
+                UI.toast(I18N.t('Connected'), 'ok');
+                await Store.loadAccounts();
+                renderView();
+              } else {
+                line.textContent = I18N.t('Waiting for the sign in to finish') + ' (' + status.status + ')';
+              }
+            } catch (err) {
+              clearInterval(poll);
+            }
+          }, 5000);
+        } catch (err) {
+          if (box) box.textContent = err.message;
+          UI.toast(err.message, 'err');
+        }
+      });
+    });
+  }
+
+  function accountsCardsHtml(withRemove) {
+    const accounts = Store.get().accounts || [];
+    if (!accounts.length) {
+      return '<section class="panel lg"><div class="srow"><div class="d">' +
+        UI.esc(I18N.t('No Today account yet')) + '</div></div></section>';
+    }
+    return accounts.map((acct) => accountCard(acct, withRemove)).join('');
+  }
+
   function renderDirect(main) {
-    const s = Store.get();
     main.innerHTML =
       '<header class="topbar">' +
         '<div><h1>' + UI.esc(I18N.t('Direct')) + '</h1>' +
         '<p class="sub">' + UI.esc(I18N.t('List Gmail straight from the Today connector api, no model prompt')) + '</p></div>' +
-        '<div class="topbar-actions">' +
-          '<button class="btn" data-act="direct-refresh">' + UI.icon('refresh') + UI.esc(I18N.t('Refresh')) + '</button>' +
-        '</div>' +
       '</header>' +
       '<section class="panel lg" style="margin-bottom:20px">' +
-        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Connect Gmail account')) + '</span></div>' +
-        '<div class="srow"><div><div class="d">' +
-          UI.esc(I18N.t('Start a Gmail OAuth link, open it, sign in, and the panel polls the result automatically.')) +
+        '<div class="srow"><div class="d">' +
+          UI.esc(I18N.t('The list is cached on the server and only refreshed when something changes.')) +
         '</div></div>' +
-        '<div class="v ctl">' +
-          '<button class="btn btn-primary" data-act="direct-connect">' + UI.icon('plus') + UI.esc(I18N.t('Connect Gmail')) + '</button>' +
-          '<button class="btn btn-danger" data-act="direct-disconnect">' + UI.icon('trash') + UI.esc(I18N.t('Disconnect Gmail')) + '</button>' +
-        '</div></div>' +
-        '<div class="srow"><div class="d connect-box" id="direct-connect-box">' + UI.esc(I18N.t('Connect Gmail to generate a sign in link.')) + '</div></div>' +
       '</section>' +
-      '<section class="panel lg">' +
-        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Accounts')) + '</span>' +
-          '<span class="tag" id="direct-count">0</span></div>' +
-        '<div class="srow quota-row"><div class="d" id="direct-limits">' + UI.esc(I18N.t('Loading')) + '</div></div>' +
-        '<div id="direct-accounts"><div class="srow"><div class="d">' + UI.esc(I18N.t('Loading')) + '</div></div></div>' +
-      '</section>';
+      accountsCardsHtml(false);
+    bindAccountCards(main);
+  }
 
-    main.querySelector('[data-act="direct-refresh"]').addEventListener('click', async () => {
-      await Store.loadSession();
-      renderView();
+  // Every Gmail from every Today account, grouped by its Today
+  // account in the label, from the cached map.
+  function gmailOptions() {
+    const options = [['', I18N.t('Pick a Gmail account')]];
+    (Store.get().accounts || []).forEach((acct) => {
+      (acct.connections || []).forEach((row) => {
+        if (row.email) options.push([row.email, row.email + ' · ' + (acct.email || acct.id)]);
+      });
     });
-    main.querySelector('[data-act="direct-connect"]').addEventListener('click', async () => {
-      const box = document.getElementById('direct-connect-box');
-      try {
-        const data = await GmailAPI.mailDirectConnect();
-        box.innerHTML =
-          '<div>' + UI.esc(I18N.t('Open this link and sign in with the Google account to connect:')) + '</div>' +
-          '<div class="connect-actions">' +
-            '<a class="btn btn-tinted" href="' + UI.esc(data.authorization_url) + '" target="_blank" rel="noreferrer">' + UI.icon('bolt2', 'ico-sm') + UI.esc(I18N.t('Open')) + '</a>' +
-            '<button class="btn btn-sm" data-act="direct-copy-link" type="button" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button>' +
-          '</div><div class="d" id="direct-poll">' + UI.esc(I18N.t('Waiting for the sign in to finish')) + '</div>';
-        box.querySelector('[data-act="direct-copy-link"]').addEventListener('click', (e) => {
-          UI.copyText(data.authorization_url, e.currentTarget);
-          UI.toast(I18N.t('Tunnel link copied'), 'ok');
-        });
-        let tries = 0;
-        const poll = setInterval(async () => {
-          tries += 1;
-          if (tries > 72) {
-            clearInterval(poll);
-            return;
-          }
-          try {
-            const status = await GmailAPI.mailDirectConnectStatus(data.state);
-            const line = document.getElementById('direct-poll');
-            if (!line) {
-              clearInterval(poll);
-              return;
-            }
-            if (status.done && status.error_code) {
-              clearInterval(poll);
-              line.textContent = status.error_code + ' — ' + (status.error_message || '');
-              UI.toast(status.error_code, 'err');
-            } else if (status.done) {
-              clearInterval(poll);
-              line.textContent = status.email
-                ? I18N.t('Connected') + ' ' + status.email
-                : I18N.t('Connected');
-              UI.toast(I18N.t('Connected'), 'ok');
-              loadDirectList();
-            } else {
-              line.textContent = I18N.t('Waiting for the sign in to finish') + ' (' + status.status + ')';
-            }
-          } catch (err) {
-            clearInterval(poll);
-          }
-        }, 5000);
-      } catch (err) {
-        box.textContent = err.message;
-      }
-    });
-    const disconnectBtn = main.querySelector('[data-act="direct-disconnect"]');
-    const armLabel = () => {
-      const armed = disconnectBtn.dataset.arm === '1';
-      disconnectBtn.classList.toggle('btn-confirm', armed);
-      disconnectBtn.classList.toggle('btn-danger', !armed);
-      disconnectBtn.innerHTML = UI.icon('trash') + UI.esc(armed ? I18N.t('Confirm disconnect') : I18N.t('Disconnect Gmail'));
-    };
-    let disarmTimer = null;
-    disconnectBtn.addEventListener('click', async () => {
-      if (disconnectBtn.dataset.arm !== '1') {
-        disconnectBtn.dataset.arm = '1';
-        armLabel();
-        clearTimeout(disarmTimer);
-        disarmTimer = setTimeout(() => {
-          disconnectBtn.dataset.arm = '';
-          armLabel();
-        }, 4000);
-        return;
-      }
-      clearTimeout(disarmTimer);
-      disconnectBtn.dataset.arm = '';
-      armLabel();
-      const box = document.getElementById('direct-connect-box');
-      try {
-        await GmailAPI.mailDirectDisconnect();
-        box.textContent = I18N.t('The Gmail connection was removed');
-        UI.toast(I18N.t('The Gmail connection was removed'), 'ok');
-        loadDirectList();
-      } catch (err) {
-        box.textContent = err.message;
-        UI.toast(err.message, 'err');
-      }
-    });
-    async function loadDirectList() {
-      const box = document.getElementById('direct-accounts');
-      if (!box) return;
-      box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(I18N.t('Loading')) + '</div></div>';
-      try {
-        const data = await GmailAPI.mailDirectAccounts();
-        const rows = data.connections || [];
-        const emails = data.gmail_accounts || [];
-        const count = document.getElementById('direct-count');
-        if (count) count.textContent = String(emails.length);
-        const limits = data.limits || {};
-        const used = limits.current_google_accounts;
-        const max = limits.max_google_accounts;
-        const limitLine = document.getElementById('direct-limits');
-        if (limitLine) {
-          limitLine.textContent =
-            (used != null && max != null) ? (used + ' / ' + max + ' ' + I18N.t('Gmail slots used')) : '-';
-        }
-        box.innerHTML = rows.length
-          ? rows.map((row) => {
-              const email = row.email || '';
-              const status = String(row.status || '-');
-              const ok = status.toLowerCase() === 'active' || status.toLowerCase() === 'connected';
-              const conn = String(row.connectionId || row.connection_id || row.id || email);
-              const initial = (email.trim().charAt(0) || '?').toUpperCase();
-              return '<div class="acct-row">' +
-                '<span class="acct-ava" aria-hidden="true">' + UI.esc(initial) + '</span>' +
-                '<div class="acct-main">' +
-                  '<span class="acct-email">' + UI.esc(email || '-') + '</span>' +
-                  '<span class="acct-sub">' + UI.esc(I18N.t('Connected Gmail account')) + '</span>' +
-                '</div>' +
-                '<span class="acct-state' + (ok ? ' ok' : '') + '">' + UI.esc(status) + '</span>' +
-                '<div class="acct-acts">' +
-                  '<button class="btn btn-sm" type="button" data-copy="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Copy')) + '" aria-label="' + UI.esc(I18N.t('Copy')) + '">' +
-                  UI.icon('copy', 'ico-sm') + '</button>' +
-                  '<button class="btn btn-sm btn-danger" type="button" data-disconnect="' + UI.esc(conn) + '" data-email="' + UI.esc(email) + '" title="' + UI.esc(I18N.t('Disconnect Gmail')) + '" aria-label="' + UI.esc(I18N.t('Disconnect Gmail')) + '">' +
-                  UI.icon('trash', 'ico-sm') + '</button>' +
-                '</div>' +
-              '</div>';
-            }).join('')
-          : '<div class="srow"><div class="d">' + UI.esc(I18N.t('No Gmail accounts connected')) + '</div></div>';
-        box.querySelectorAll('[data-copy]').forEach((button) => {
-          button.addEventListener('click', () => {
-            UI.copyText(button.getAttribute('data-copy'), button);
-            UI.toast(I18N.t('Copied'), 'ok');
-          });
-        });
-        box.querySelectorAll('[data-disconnect]').forEach((button) => {
-          button.addEventListener('click', async () => {
-            const conn = button.getAttribute('data-disconnect') || '';
-            const email = button.getAttribute('data-email') || conn;
-            if (!conn && !email) {
-              UI.toast(I18N.t('Could not load'), 'err');
-              return;
-            }
-            const yes = await UI.confirm({
-              title: I18N.t('Disconnect Gmail'),
-              body: I18N.t('Remove this Gmail from the Today account?') + ' ' + email,
-              confirmText: I18N.t('Confirm disconnect'),
-              danger: true,
-            });
-            if (!yes) return;
-            try {
-              button.disabled = true;
-              await GmailAPI.mailDirectDisconnect(conn, email);
-              UI.toast(I18N.t('The Gmail connection was removed'), 'ok');
-              await loadDirectList();
-            } catch (err) {
-              button.disabled = false;
-              UI.toast(err.message, 'err');
-            }
-          });
-        });
-      } catch (err) {
-        box.innerHTML = '<div class="srow"><div class="d">' + UI.esc(err.message) + '</div></div>';
-      }
-    }
-    loadDirectList();
+    return options;
   }
 
   function renderMail(main) {
@@ -466,7 +507,7 @@
         '</div>' +
         '<div class="field-pair">' +
           UI.field('f-from', I18N.t('From'), '', { placeholder: I18N.t('Filter by sender') }) +
-          UI.field('f-to', I18N.t('To'), '', { placeholder: I18N.t('Filter by recipient') }) +
+          UI.field('f-to', I18N.t('To'), '', { options: gmailOptions() }) +
         '</div>' +
         '<div class="field-pair">' +
           UI.field('f-limit', I18N.t('Limit'), '10', { type: 'number' }) +
@@ -636,47 +677,32 @@
     main.innerHTML =
       '<header class="topbar">' +
         '<div><h1>' + UI.esc(I18N.t('Account')) + '</h1>' +
-        '<p class="sub">' + UI.esc(I18N.t('Connect the one Today account used for Gmail')) + '</p></div>' +
+        '<p class="sub">' + UI.esc(I18N.t('Each Today account holds up to five Gmail accounts. Add another Today account when the slots run out.')) + '</p></div>' +
         '<div class="topbar-actions">' +
-          (s.session.connected
-            ? '<button class="btn btn-danger" data-act="disconnect">' + UI.icon('x') + UI.esc(I18N.t('Disconnect')) + '</button>'
-            : '<button class="btn btn-primary" data-act="connect">' + UI.icon('user') + UI.esc(I18N.t('Connect Today account')) + '</button>') +
+          '<button class="btn btn-primary" data-act="add-account">' + UI.icon('plus') + UI.esc(I18N.t('Add Today account')) + '</button>' +
         '</div>' +
       '</header>' +
-      '<section class="panel lg" style="margin-bottom:20px">' +
+      accountsCardsHtml(true) +
+      '<section class="panel lg">' +
         '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Session')) + '</span>' +
           '<span class="state' + (s.session.connected ? '' : ' cool') + '">' +
           UI.esc(s.session.connected ? I18N.t('Connected') : I18N.t('Not connected yet')) + '</span></div>' +
-        '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Connected account')) + '</div></div>' +
-          '<div class="v">' + UI.esc(s.session.email || '-') + '</div></div>' +
         '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Tunnel')) + '</div>' +
-          '<div class="d">' + UI.esc(I18N.t('One Today account only. The session cookie is stored on the server.')) + '</div></div>' +
+          '<div class="d">' + UI.esc(I18N.t('The list is cached on the server and only refreshed when something changes.')) + '</div></div>' +
           '<div class="v">' + (s.session.tunnel
             ? '<div class="link-copy"><a class="btn btn-sm site-link" href="' + UI.esc(s.session.tunnel.url) + '" target="_blank" rel="noopener noreferrer">' +
               UI.esc(s.session.tunnel.url) + '</a>' +
               '<button class="btn btn-sm" id="account-copy-link" type="button" title="' + UI.esc(I18N.t('Copy')) + '">' + UI.icon('copy', 'ico-sm') + '</button></div>'
             : '-') + '</div></div>' +
-      '</section>' +
-      '<section class="panel lg">' +
-        '<div class="panel-head"><span class="ph-title">' + UI.esc(I18N.t('Connect Today account')) + '</span></div>' +
-        '<div class="srow"><div><div class="d">' +
-          UI.esc(I18N.t('Connect Gmail inside the Today app for the same account. This panel only signs in to Today and saves the session cookie.')) +
-        '</div></div>' +
-        '<div class="v ctl">' +
-          (s.session.connected
-            ? '<button class="btn" data-act="reconnect">' + UI.icon('refresh') + UI.esc(I18N.t('Reconnect account')) + '</button>'
-            : '<button class="btn btn-primary" data-act="connect2">' + UI.icon('mail') + UI.esc(I18N.t('Send code')) + '</button>') +
-        '</div></div>' +
+        (s.session.connected
+          ? '<div class="srow"><div><div class="k">' + UI.esc(I18N.t('Remove all Today accounts')) + '</div></div>' +
+            '<div class="v ctl"><button class="btn btn-danger" data-act="disconnect-all">' + UI.icon('x') + UI.esc(I18N.t('Disconnect')) + '</button></div></div>'
+          : '') +
       '</section>';
 
-    const disconnectBtn = main.querySelector('[data-act="disconnect"]');
-    if (disconnectBtn) disconnectBtn.addEventListener('click', disconnectSession);
-    const connectBtn = main.querySelector('[data-act="connect"]');
-    if (connectBtn) connectBtn.addEventListener('click', () => otpModal(null));
-    const reconnectBtn = main.querySelector('[data-act="reconnect"]');
-    if (reconnectBtn) reconnectBtn.addEventListener('click', () => otpModal(null));
-    const sendCodeBtn = main.querySelector('[data-act="connect2"]');
-    if (sendCodeBtn) sendCodeBtn.addEventListener('click', () => otpModal(null));
+    main.querySelector('[data-act="add-account"]').addEventListener('click', () => otpModal(null));
+    const disconnectAll = main.querySelector('[data-act="disconnect-all"]');
+    if (disconnectAll) disconnectAll.addEventListener('click', disconnectSession);
     const accountCopy = document.getElementById('account-copy-link');
     if (accountCopy) {
       accountCopy.addEventListener('click', () => {
@@ -684,6 +710,7 @@
         UI.toast(I18N.t('Tunnel link copied'), 'ok');
       });
     }
+    bindAccountCards(main);
   }
 
   const SAMPLES = [
@@ -692,7 +719,7 @@
       title: 'Session status',
       body: '',
       curl: 'curl ' + location.origin + '/api/session',
-      note: 'Shows whether one Today account is connected and the active tunnel link.',
+      note: 'Shows whether a Today account is connected, how many, and the active tunnel link.',
       resp: '{\n  "ok": true,\n  "connected": false,\n  "email": "",\n  "tunnel": null\n}',
     },
     {
@@ -700,7 +727,7 @@
       title: 'List Gmail accounts',
       body: '{}',
       curl: 'curl -X POST ' + location.origin + '/api/mail/list \\\n  -H "Content-Type: application/json" \\\n  -d \'{}\'',
-      note: 'Returns every Gmail account connected to the Today account.',
+      note: 'Returns every Gmail account from every Today account, answered from the cached account map.',
       resp: '{\n  "ok": true,\n  "gmail_accounts": [\n    "you@gmail.com",\n    "other@gmail.com"\n  ]\n}',
     },
     {
@@ -772,7 +799,7 @@
         '<div>' +
           '<div class="ep"><span class="m get">GET</span><span class="p">/</span><span class="d">' + UI.esc(I18N.t('This admin panel')) + '</span></div>' +
           '<div class="ep"><span class="m post">POST</span><span class="p">/api/login/otp</span><span class="d">' + UI.esc(I18N.t('Send a Today email login code')) + '</span></div>' +
-          '<div class="ep"><span class="m post">POST</span><span class="p">/api/login/verify</span><span class="d">' + UI.esc(I18N.t('Verify the code and save the single account session')) + '</span></div>' +
+          '<div class="ep"><span class="m post">POST</span><span class="p">/api/login/verify</span><span class="d">' + UI.esc(I18N.t('Verify the code and save the account session')) + '</span></div>' +
           '<div class="ep"><span class="m post">POST</span><span class="p">/api/mail/list</span><span class="d">' + UI.esc(I18N.t('List every email on the account')) + '</span></div>' +
           '<div class="ep"><span class="m post">POST</span><span class="p">/api/mail/inbox</span><span class="d">' + UI.esc(I18N.t('Newest emails from one sender')) + '</span></div>' +
           '<div class="ep"><span class="m get">GET</span><span class="p">/api/logs</span><span class="d">' + UI.esc(I18N.t('Recent request log entries')) + '</span></div>' +
@@ -997,6 +1024,7 @@
     I18N.set(Prefs.locale);
     I18N.start();
     await Store.loadSession();
+    await Store.loadAccounts();
     await Store.loadModels();
     await Store.loadSettings();
     mountShell();

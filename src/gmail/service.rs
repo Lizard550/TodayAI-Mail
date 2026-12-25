@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use serde_json::{json, Value};
 
+use crate::accounts::{GmailConnection, Registry};
 use crate::config::Config;
 use crate::gmail::cache::Cache;
 use crate::gmail::parse::{parse_get, parse_list, MailFull, MailMeta};
@@ -11,14 +12,33 @@ use crate::gmail::prompt::{
 };
 use crate::support::error::{AppError, AppResult};
 use crate::today::client::{stable_key, Account, Client};
-use crate::today::session::{load_session, StoredSession};
+use crate::today::session::StoredSession;
+
+/// How many Today sessions stay loaded in memory. The rest sleep in
+/// their encrypted files under database/sessions and load on demand,
+/// so twenty accounts cost no more memory than three.
+const ACTIVE_SESSIONS: usize = 3;
+
+/// Pause between connector checks while hunting for a Gmail that is not
+/// in the map yet. One account at a time, never a burst.
+const DISCOVERY_PAUSE_SECONDS: u64 = 2;
 
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
     pub client: Arc<Client>,
-    pub session: Arc<RwLock<Option<StoredSession>>>,
-    pub account: Arc<RwLock<Option<Arc<Account>>>>,
+    /// The persistent Today to Gmail map. Panel and mail routing read
+    /// this, never the connector api.
+    pub registry: Arc<RwLock<Registry>>,
+    /// Loaded sessions, most recently used last, capped small.
+    pub sessions: Arc<Mutex<Vec<(String, Arc<Account>)>>>,
+    /// One gate per Today account so parallel requests to the same
+    /// account queue up instead of bursting, while different accounts
+    /// still run side by side.
+    pub gates: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    /// OAuth connect state to Today account id, so the status poll
+    /// knows which account to refresh when the connect finishes.
+    pub pending_connects: Arc<Mutex<HashMap<String, String>>>,
     pub cache: Arc<Mutex<Cache>>,
     pub index: Arc<Mutex<HashMap<String, GetQuery>>>,
     pub logs: Arc<Mutex<Vec<Value>>>,
@@ -26,15 +46,16 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn direct_accounts(&self) -> AppResult<Value> {
-        self.direct_accounts_json().await
+    pub async fn direct_accounts(
+        &self,
+        account_id: Option<&str>,
+        refresh: bool,
+    ) -> AppResult<Value> {
+        self.direct_accounts_json(account_id, refresh).await
     }
 
     pub fn build(cfg: Config, client: Client) -> AppState {
-        let stored = load_session(&cfg.server.api_key);
-        let account = stored
-            .as_ref()
-            .map(|item| Arc::new(Account::from_session(item)));
+        let registry = crate::accounts::migrate_legacy_session(&cfg.server.api_key);
         let mut index = HashMap::new();
         if let Ok(text) = std::fs::read_to_string(crate::support::consts::INDEX_FILE) {
             if let Ok(parsed) = serde_json::from_str::<HashMap<String, GetQuery>>(&text) {
@@ -44,8 +65,10 @@ impl AppState {
         AppState {
             cfg: Arc::new(cfg),
             client: Arc::new(client),
-            session: Arc::new(RwLock::new(stored)),
-            account: Arc::new(RwLock::new(account)),
+            registry: Arc::new(RwLock::new(registry)),
+            sessions: Arc::new(Mutex::new(Vec::new())),
+            gates: Arc::new(Mutex::new(HashMap::new())),
+            pending_connects: Arc::new(Mutex::new(HashMap::new())),
             cache: Arc::new(Mutex::new(Cache::new())),
             index: Arc::new(Mutex::new(index)),
             logs: Arc::new(Mutex::new(Vec::new())),
@@ -69,33 +92,138 @@ impl AppState {
         Ok(selected)
     }
 
+    pub fn account_count(&self) -> usize {
+        self.registry.read().unwrap().accounts.len()
+    }
+
+    pub fn first_account_id(&self) -> Option<String> {
+        self.registry
+            .read()
+            .unwrap()
+            .first()
+            .map(|item| item.id.clone())
+    }
+
+    /// Load one Today session, from the small in memory cache when it is
+    /// already awake and from its encrypted file when it is not.
+    pub fn account_for(&self, id: &str) -> AppResult<Arc<Account>> {
+        {
+            let mut guard = self.sessions.lock().unwrap();
+            if let Some(position) = guard.iter().position(|(key, _)| key == id) {
+                let entry = guard.remove(position);
+                let account = entry.1.clone();
+                guard.push(entry);
+                return Ok(account);
+            }
+        }
+        let stored = crate::accounts::load_account_session(id, &self.cfg.server.api_key)
+            .ok_or_else(|| {
+                AppError::auth(format!(
+                    "the saved session for Today account {} could not be read, log in again",
+                    id
+                ))
+            })?;
+        let account = Arc::new(Account::from_session(&stored));
+        let mut guard = self.sessions.lock().unwrap();
+        guard.retain(|(key, _)| key != id);
+        guard.push((id.to_string(), account.clone()));
+        while guard.len() > ACTIVE_SESSIONS {
+            guard.remove(0);
+        }
+        Ok(account)
+    }
+
+    /// The first Today account, for the places that predate multi
+    /// account support such as model selection.
     pub fn current(&self) -> AppResult<Arc<Account>> {
-        let guard = self.account.read().unwrap();
-        guard
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| AppError::auth(String::from("no Today account is connected")))
+        let id = self.first_account_id().ok_or_else(|| {
+            AppError::auth(String::from("no Today account is connected"))
+        })?;
+        self.account_for(&id)
     }
 
     pub fn connected_email(&self) -> Option<String> {
-        self.session
+        self.registry
             .read()
             .unwrap()
-            .as_ref()
+            .first()
             .map(|item| item.email.clone())
     }
 
-    pub fn install_session(&self, stored: StoredSession) {
-        let account = Arc::new(Account::from_session(&stored));
-        *self.account.write().unwrap() = Some(account);
-        *self.session.write().unwrap() = Some(stored);
+    fn gate(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self.gates.lock().unwrap();
+        guard
+            .entry(id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
+    /// Save a freshly verified Today session as an account in the map.
+    /// Logging in with an email that already exists refreshes that
+    /// entry instead of adding a duplicate. Returns the account id.
+    pub fn install_session(&self, stored: StoredSession) -> AppResult<String> {
+        let id = {
+            let mut registry = self.registry.write().unwrap();
+            let id = registry.upsert_today(&stored.email);
+            registry.save()?;
+            id
+        };
+        crate::accounts::save_account_session(&id, &stored, &self.cfg.server.api_key)?;
+        let account = Arc::new(Account::from_session(&stored));
+        let mut guard = self.sessions.lock().unwrap();
+        guard.retain(|(key, _)| key != &id);
+        guard.push((id.clone(), account));
+        while guard.len() > ACTIVE_SESSIONS {
+            guard.remove(0);
+        }
+        Ok(id)
+    }
+
+    /// Remove every Today account. Kept for the old logout route.
     pub fn logout(&self) {
-        *self.account.write().unwrap() = None;
-        *self.session.write().unwrap() = None;
+        let ids: Vec<String> = {
+            let mut registry = self.registry.write().unwrap();
+            let ids = registry
+                .accounts
+                .iter()
+                .map(|item| item.id.clone())
+                .collect::<Vec<_>>();
+            registry.accounts.clear();
+            let _ = registry.save();
+            ids
+        };
+        for id in &ids {
+            crate::accounts::clear_account_session(id);
+        }
         crate::today::session::clear_session();
+        self.sessions.lock().unwrap().clear();
         self.cache.lock().unwrap().clear();
+    }
+
+    /// Remove one Today account and its saved session.
+    pub fn remove_account(&self, id: &str) -> AppResult<()> {
+        let removed = {
+            let mut registry = self.registry.write().unwrap();
+            let removed = registry.remove(id);
+            if removed.is_some() {
+                registry.save()?;
+            }
+            removed
+        };
+        if removed.is_none() {
+            return Err(AppError::not_found(format!(
+                "no Today account with id {}",
+                id
+            )));
+        }
+        crate::accounts::clear_account_session(id);
+        self.sessions.lock().unwrap().retain(|(key, _)| key != id);
+        self.cache.lock().unwrap().clear();
+        Ok(())
+    }
+
+    pub fn accounts_json(&self) -> Value {
+        self.registry.read().unwrap().to_json()
     }
 
     fn save_index(&self) {
@@ -122,8 +250,95 @@ impl AppState {
         value.get("data").cloned().unwrap_or(value.clone())
     }
 
-    pub async fn direct_connect_start(&self) -> AppResult<Value> {
-        let account = self.current()?;
+    /// Resolve which Today account a direct call targets: the explicit
+    /// account_id when given, otherwise the first account.
+    fn target_account_id(&self, account_id: Option<&str>) -> AppResult<String> {
+        match account_id.map(|item| item.trim()).filter(|item| !item.is_empty()) {
+            Some(id) => {
+                if self.registry.read().unwrap().get(id).is_some() {
+                    Ok(id.to_string())
+                } else {
+                    Err(AppError::not_found(format!(
+                        "no Today account with id {}",
+                        id
+                    )))
+                }
+            }
+            None => self.first_account_id().ok_or_else(|| {
+                AppError::auth(String::from("no Today account is connected"))
+            }),
+        }
+    }
+
+    /// The one place the connector accounts endpoint is called for an
+    /// account: after login, after a panel connect finishes, on the
+    /// manual refresh button, or while hunting an unknown Gmail. The
+    /// answer lands in the map file and everything else reads the map.
+    pub async fn refresh_account(&self, id: &str) -> AppResult<Value> {
+        let account = self.account_for(id)?;
+        let gate = self.gate(id);
+        let _held = gate.lock().await;
+        let (status, value) = self.client.connector_accounts(&account).await?;
+        if status >= 400 {
+            return Err(AppError::upstream(format!(
+                "the Today connector api answered status {}",
+                status
+            )));
+        }
+        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        let mut gmail: Vec<GmailConnection> = Vec::new();
+        if let Some(items) = data.get("items").and_then(Value::as_array) {
+            for item in items {
+                let label = item
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if label.is_empty() {
+                    continue;
+                }
+                gmail.push(GmailConnection {
+                    email: label,
+                    connection_id: item
+                        .get("connectionId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    provider: item
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    status: item
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    connected_at: item
+                        .get("connectedAt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                });
+            }
+        }
+        let max = data.pointer("/limits/maxGoogleAccounts").and_then(Value::as_i64);
+        let current = data
+            .pointer("/limits/currentGoogleAccounts")
+            .and_then(Value::as_i64);
+        let checked_at = chrono::Local::now().to_rfc3339();
+        let entry = {
+            let mut registry = self.registry.write().unwrap();
+            registry.apply_connector_answer(id, gmail, max, current, checked_at);
+            registry.save()?;
+            registry.get(id).map(|item| item.to_json())
+        };
+        entry.ok_or_else(|| AppError::not_found(format!("no Today account with id {}", id)))
+    }
+
+    pub async fn direct_connect_start(&self, account_id: Option<&str>) -> AppResult<Value> {
+        let id = self.target_account_id(account_id)?;
+        let account = self.account_for(&id)?;
         let (status, value) = self.client.oauth_start(&account).await?;
         if status >= 400 {
             return Err(AppError::upstream(format!(
@@ -132,16 +347,32 @@ impl AppState {
             )));
         }
         let data = Self::connector_data(&value);
+        let state = data.get("state").and_then(Value::as_str).unwrap_or("");
+        if !state.is_empty() {
+            self.pending_connects
+                .lock()
+                .unwrap()
+                .insert(state.to_string(), id.clone());
+        }
         Ok(json!({
             "ok": true,
+            "account_id": id,
             "authorization_url": data.get("authorizationUrl").and_then(Value::as_str).unwrap_or(""),
-            "state": data.get("state").and_then(Value::as_str).unwrap_or(""),
+            "state": state,
             "expires_in_seconds": 1800,
         }))
     }
 
     pub async fn direct_connect_status(&self, state: &str) -> AppResult<Value> {
-        let account = self.current()?;
+        let id = self
+            .pending_connects
+            .lock()
+            .unwrap()
+            .get(state)
+            .cloned()
+            .map(Ok)
+            .unwrap_or_else(|| self.target_account_id(None))?;
+        let account = self.account_for(&id)?;
         let (status, value) = self.client.oauth_status(&account, state).await?;
         if status >= 400 {
             return Err(AppError::upstream(format!(
@@ -159,8 +390,18 @@ impl AppState {
             data.get("status").and_then(Value::as_str).unwrap_or("pending"),
             "pending" | "processing" | "in_progress" | "waiting" | ""
         );
+        if done {
+            self.pending_connects.lock().unwrap().remove(state);
+            if error.get("code").and_then(Value::as_str).unwrap_or("").is_empty() {
+                // The connect changed this account, so refresh its map
+                // entry once. Best effort: the connect itself succeeded
+                // even if this read fails, the refresh button can retry.
+                let _ = self.refresh_account(&id).await;
+            }
+        }
         Ok(json!({
             "ok": true,
+            "account_id": id,
             "status": data.get("status").and_then(Value::as_str).unwrap_or("pending"),
             "done": done,
             "email": connection
@@ -172,8 +413,22 @@ impl AppState {
         }))
     }
 
-    pub async fn direct_disconnect(&self, connection_id: &str) -> AppResult<Value> {
-        let account = self.current()?;
+    pub async fn direct_disconnect(
+        &self,
+        connection_id: &str,
+        account_id: Option<&str>,
+    ) -> AppResult<Value> {
+        // The map knows the owner, so the caller does not have to.
+        let owner = self
+            .registry
+            .read()
+            .unwrap()
+            .owner_of_connection(connection_id);
+        let id = match (owner, account_id) {
+            (Some(found), _) => found,
+            (None, given) => self.target_account_id(given)?,
+        };
+        let account = self.account_for(&id)?;
         let (status, value) = self
             .client
             .gmail_disconnect(&account, connection_id)
@@ -185,56 +440,133 @@ impl AppState {
             )));
         }
         let _ = value;
-        Ok(json!({ "ok": true }))
+        // Update the map locally, no connector list call needed.
+        {
+            let mut registry = self.registry.write().unwrap();
+            registry.remove_connection(connection_id);
+            let _ = registry.save();
+        }
+        Ok(json!({ "ok": true, "account_id": id }))
     }
 
-    pub async fn direct_accounts_json(&self) -> AppResult<Value> {
-        let account = self.current()?;
-        let (status, value) = self.client.connector_accounts(&account).await?;
-        if status >= 400 {
-            return Err(AppError::upstream(format!(
-                "the Today connector api answered status {}",
-                status
+    /// Direct accounts answered from the map file. The connector api is
+    /// only touched when refresh is explicit and the caller holds the
+    /// full key, which the server layer decides.
+    pub async fn direct_accounts_json(
+        &self,
+        account_id: Option<&str>,
+        refresh: bool,
+    ) -> AppResult<Value> {
+        if self.account_count() == 0 {
+            return Err(AppError::auth(String::from(
+                "no Today account is connected",
             )));
         }
-        let data = value.get("data").cloned().unwrap_or(Value::Null);
+        if refresh {
+            let id = self.target_account_id(account_id)?;
+            self.refresh_account(&id).await?;
+        }
+        let registry = self.registry.read().unwrap();
+        let selected: Vec<&crate::accounts::TodayAccount> = match account_id
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+        {
+            Some(id) => registry.get(id).into_iter().collect(),
+            None => registry.accounts.iter().collect(),
+        };
+        if selected.is_empty() {
+            return Err(AppError::not_found(String::from(
+                "no Today account matched the given account_id",
+            )));
+        }
         let mut emails: Vec<String> = Vec::new();
         let mut connections: Vec<Value> = Vec::new();
-        if let Some(items) = data.get("items").and_then(Value::as_array) {
-            for item in items {
-                let label = item
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                if !label.is_empty() {
-                    emails.push(label.clone());
-                }
+        let mut max_total: Option<i64> = None;
+        let mut current_total: Option<i64> = None;
+        for account in &selected {
+            for item in &account.gmail {
+                emails.push(item.email.clone());
                 connections.push(json!({
-                    "email": label,
-                    "connectionId": item.get("connectionId").and_then(Value::as_str).unwrap_or(""),
-                    "provider": item.get("provider").and_then(Value::as_str).unwrap_or(""),
-                    "status": item.get("status").and_then(Value::as_str).unwrap_or(""),
-                    "connectedAt": item.get("connectedAt").and_then(Value::as_str).unwrap_or(""),
+                    "email": item.email,
+                    "connectionId": item.connection_id,
+                    "provider": item.provider,
+                    "status": item.status,
+                    "connectedAt": item.connected_at,
+                    "today_account_id": account.id,
+                    "today_email": account.email,
                 }));
             }
+            if let Some(max) = account.max_google_accounts {
+                max_total = Some(max_total.unwrap_or(0) + max);
+            }
+            if let Some(current) = account.current_google_accounts {
+                current_total = Some(current_total.unwrap_or(0) + current);
+            }
         }
-        let limits = json!({
-            "max_google_accounts": data
-                .pointer("/limits/maxGoogleAccounts")
-                .cloned()
-                .unwrap_or(Value::Null),
-            "current_google_accounts": data
-                .pointer("/limits/currentGoogleAccounts")
-                .cloned()
-                .unwrap_or(Value::Null),
-        });
         Ok(json!({
             "ok": true,
             "gmail_accounts": emails,
-            "limits": limits,
+            "limits": {
+                "max_google_accounts": max_total,
+                "current_google_accounts": current_total,
+            },
             "connections": connections,
+            "accounts": selected.iter().map(|item| item.to_json()).collect::<Vec<_>>(),
+            "cached": !refresh,
         }))
+    }
+
+    /// Which Today account should read a recipient Gmail. The map
+    /// answers instantly in the normal case. A Gmail missing from the
+    /// map, connected outside the panel for example, triggers a slow
+    /// one by one connector check that stops as soon as it is found
+    /// and writes what it learned back into the map.
+    async fn route_gmail(&self, gmail: Option<&str>) -> AppResult<String> {
+        let count = self.account_count();
+        if count == 0 {
+            return Err(AppError::auth(String::from(
+                "no Today account is connected",
+            )));
+        }
+        let gmail = gmail.map(|item| item.trim()).filter(|item| !item.is_empty());
+        if let Some(gmail) = gmail {
+            if let Some(owner) = self.registry.read().unwrap().owner_of_gmail(gmail) {
+                return Ok(owner);
+            }
+            if count == 1 {
+                // One account can only mean that account, no need to
+                // spend a connector call proving it.
+                return self.target_account_id(None);
+            }
+            let ids: Vec<String> = self
+                .registry
+                .read()
+                .unwrap()
+                .accounts
+                .iter()
+                .map(|item| item.id.clone())
+                .collect();
+            for (position, id) in ids.iter().enumerate() {
+                if position > 0 {
+                    tokio::time::sleep(std::time::Duration::from_secs(
+                        DISCOVERY_PAUSE_SECONDS,
+                    ))
+                    .await;
+                }
+                if self.refresh_account(id).await.is_ok() {
+                    if let Some(owner) =
+                        self.registry.read().unwrap().owner_of_gmail(gmail)
+                    {
+                        return Ok(owner);
+                    }
+                }
+            }
+            return Err(AppError::not_found(format!(
+                "the gmail {} is not connected to any Today account in the map",
+                gmail
+            )));
+        }
+        self.target_account_id(None)
     }
 
     pub async fn list_json(&self, body: Value) -> AppResult<Value> {
@@ -242,15 +574,19 @@ impl AppState {
             .map_err(|err| AppError::json(format!("the list request is not valid: {}", err)))?;
         let query = raw.normalized();
         if query.from.is_none() && query.to.is_none() {
-            return self.direct_accounts_json().await;
+            // Account list from the map file, no connector call.
+            return self.direct_accounts_json(None, false).await;
         }
-        let account = self.current()?;
+        let owner = self.route_gmail(query.to.as_deref()).await?;
+        let account = self.account_for(&owner)?;
         let key = format!("list:{}", query.cache_key());
         if query.fresh != Some(true) {
             if let Some(hit) = self.cache.lock().unwrap().get(&key) {
                 return Ok(hit);
             }
         }
+        let gate = self.gate(&owner);
+        let _held = gate.lock().await;
         self.client
             .ensure_selected(&account, &self.current_model())
             .await?;
@@ -274,6 +610,7 @@ impl AppState {
                 to: Some(message.to.clone()).filter(|item| !item.is_empty()),
                 subject: Some(message.subject.clone()).filter(|item| !item.is_empty()),
                 date: Some(message.date.clone()).filter(|item| !item.is_empty()),
+                account_id: Some(owner.clone()),
                 fresh: None,
             };
             self.index.lock().unwrap().insert(message.id.clone(), entry);
@@ -288,7 +625,6 @@ impl AppState {
     }
 
     pub async fn get_json(&self, body: Value) -> AppResult<Value> {
-        let account = self.current()?;
         let raw: GetQuery = serde_json::from_value(body)
             .map_err(|err| AppError::json(format!("the get request is not valid: {}", err)))?;
         if !raw.has_locator() {
@@ -315,6 +651,16 @@ impl AppState {
                 return Ok(hit);
             }
         }
+        // The indexed entry remembers which Today account read the
+        // list, so get goes back to the same account. Without an index
+        // entry the recipient Gmail is routed through the map.
+        let owner = match resolved.account_id.as_deref() {
+            Some(id) if self.registry.read().unwrap().get(id).is_some() => id.to_string(),
+            _ => self.route_gmail(resolved.to.as_deref()).await?,
+        };
+        let account = self.account_for(&owner)?;
+        let gate = self.gate(&owner);
+        let _held = gate.lock().await;
         self.client
             .ensure_selected(&account, &self.current_model())
             .await?;

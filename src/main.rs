@@ -1,3 +1,4 @@
+mod accounts;
 mod config;
 mod gmail;
 mod net;
@@ -16,7 +17,7 @@ use crate::support::error::{AppError, AppResult};
 use crate::support::log::{lg, lr, ly};
 use crate::today::auth;
 use crate::today::client::{Account, Client};
-use crate::today::session::{load_pending_email, load_session, save_session};
+use crate::today::session::load_pending_email;
 
 #[derive(Parser)]
 #[command(name = "todaygmail", version, about = "Gmail reader over Today")]
@@ -114,13 +115,20 @@ async fn run() -> AppResult<()> {
             let uid = client.resolve_uid(&temp).await?;
             temp.uid = uid.clone();
             let stored = auth::build_session(&email, &normal, &uid);
-            save_session(&stored, &cfg.server.api_key)?;
-            lg("The Today session was verified and saved");
+            let mut registry = crate::accounts::migrate_legacy_session(&cfg.server.api_key);
+            let id = registry.upsert_today(&stored.email);
+            registry.save()?;
+            crate::accounts::save_account_session(&id, &stored, &cfg.server.api_key)?;
+            lg("The Today session was verified and saved as one account in the map");
             Ok(())
         }
         Commands::Probe => {
             let cfg = Config::load()?;
-            let stored = load_session(&cfg.server.api_key)
+            let registry = crate::accounts::migrate_legacy_session(&cfg.server.api_key);
+            let first = registry
+                .first()
+                .ok_or_else(|| AppError::auth(String::from("no Today session is saved")))?;
+            let stored = crate::accounts::load_account_session(&first.id, &cfg.server.api_key)
                 .ok_or_else(|| AppError::auth(String::from("no Today session is saved")))?;
             let client = Client::new(cfg.clone())?;
             let account = Account::from_session(&stored);

@@ -15,7 +15,7 @@ use crate::gmail::service::AppState;
 use crate::support::error::{AppError, AppResult};
 use crate::today::auth;
 use crate::today::client::Account;
-use crate::today::session::{save_session, StoredSession};
+use crate::today::session::StoredSession;
 
 pub async fn serve(state: AppState) -> AppResult<()> {
     let host = state.cfg.server.host.clone();
@@ -31,6 +31,9 @@ pub async fn serve(state: AppState) -> AppResult<()> {
         .route("/api/login/otp", post(login_otp))
         .route("/api/login/verify", post(login_verify))
         .route("/api/logout", post(logout))
+        .route("/api/accounts", get(list_accounts))
+        .route("/api/accounts/refresh", post(refresh_account))
+        .route("/api/accounts/remove", post(remove_account))
         .route("/api/mail/list", post(mail_list))
         .route("/api/mail/direct/accounts", post(mail_direct_accounts))
         .route("/api/mail/direct/connect", post(mail_direct_connect))
@@ -144,6 +147,7 @@ fn readonly_allowed(method: &str, path: &str) -> bool {
     matches!(
         (method, path),
         ("GET", "/api/session")
+            | ("GET", "/api/accounts")
             | ("POST", "/api/mail/list")
             | ("POST", "/api/mail/direct/accounts")
             | ("POST", "/api/mail/inbox")
@@ -310,6 +314,7 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": true,
         "connected": state.connected_email().is_some(),
+        "accounts": state.account_count(),
         "auth_required": !state.cfg.server.api_key.trim().is_empty(),
         "version": env!("CARGO_PKG_VERSION")
     }))
@@ -322,6 +327,7 @@ async fn session_status(State(state): State<AppState>) -> Json<Value> {
         "ok": true,
         "connected": email.is_some(),
         "email": email.unwrap_or_default(),
+        "accounts": state.account_count(),
         "tunnel": tunnel
     }))
 }
@@ -390,8 +396,13 @@ async fn login_verify(State(state): State<AppState>, Json(body): Json<Value>) ->
     let outcome = verify_and_store(&state, &email, &code).await;
     match outcome {
         Ok(session) => {
-            state.install_session(session.clone());
-            let _ = save_session(&session, &state.cfg.server.api_key);
+            let installed = state.install_session(session.clone());
+            if let Ok(id) = &installed {
+                // A new Today account is one of the few moments the
+                // connector api is read, so its Gmail list and slots
+                // land in the map right away. Best effort only.
+                let _ = state.refresh_account(id).await;
+            }
             state.record(
                 "POST",
                 "/api/login/verify",
@@ -399,7 +410,13 @@ async fn login_verify(State(state): State<AppState>, Json(body): Json<Value>) ->
                 started.elapsed().as_millis(),
                 "session verified",
             );
-            Json(json!({ "ok": true, "email": session.email })).into_response()
+            Json(json!({
+                "ok": true,
+                "email": session.email,
+                "account_id": installed.unwrap_or_default(),
+                "accounts": state.account_count()
+            }))
+            .into_response()
         }
         Err(err) => {
             state.record(
@@ -434,10 +451,26 @@ async fn logout(State(state): State<AppState>) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
-async fn mail_direct_accounts(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn mail_direct_accounts(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
     let started = Instant::now();
-    let _ = body;
-    match state.direct_accounts().await {
+    let account_id = body.get("account_id").and_then(Value::as_str);
+    // Answered from the map file. A refresh is only honoured for the
+    // full key, the readonly key can never trigger a connector call.
+    let provided = headers
+        .get("x-api-key")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let full = classify_key(
+        &state.cfg.server.api_key,
+        &state.cfg.server.readonly_api_key,
+        provided,
+    ) == KeyIdentity::Full;
+    let refresh = full && body.get("refresh").and_then(Value::as_bool) == Some(true);
+    match state.direct_accounts(account_id, refresh).await {
         Ok(out) => {
             let count = out
                 .get("gmail_accounts")
@@ -468,8 +501,11 @@ async fn mail_direct_accounts(State(state): State<AppState>, Json(body): Json<Va
 
 async fn mail_direct_connect(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let started = Instant::now();
-    let _ = body;
-    match state.direct_connect_start().await {
+    // Connect always targets one Today account card, never a general
+    // automatic pick. Without account_id the first account is used for
+    // older callers.
+    let account_id = body.get("account_id").and_then(Value::as_str);
+    match state.direct_connect_start(account_id).await {
         Ok(out) => {
             state.record(
                 "POST",
@@ -555,7 +591,10 @@ async fn mail_direct_disconnect(State(state): State<AppState>, Json(body): Json<
             "the disconnect request needs a connectionId field",
         )));
     }
-    match state.direct_disconnect(&connection_id).await {
+    match state
+        .direct_disconnect(&connection_id, body.get("account_id").and_then(Value::as_str))
+        .await
+    {
         Ok(out) => {
             state.record(
                 "POST",
@@ -576,6 +615,69 @@ async fn mail_direct_disconnect(State(state): State<AppState>, Json(body): Json<
             );
             fail(err)
         }
+    }
+}
+
+async fn list_accounts(State(state): State<AppState>) -> Json<Value> {
+    // From the map file, opening the panel never hits Today.
+    Json(state.accounts_json())
+}
+
+async fn refresh_account(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let started = Instant::now();
+    let account_id = body
+        .get("account_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if account_id.is_empty() {
+        return fail(AppError::json(String::from(
+            "the refresh request needs an account_id field",
+        )));
+    }
+    match state.refresh_account(&account_id).await {
+        Ok(entry) => {
+            state.record(
+                "POST",
+                "/api/accounts/refresh",
+                200,
+                started.elapsed().as_millis(),
+                "one Today account map entry refreshed",
+            );
+            Json(json!({ "ok": true, "account": entry })).into_response()
+        }
+        Err(err) => {
+            state.record(
+                "POST",
+                "/api/accounts/refresh",
+                502,
+                started.elapsed().as_millis(),
+                "the account refresh failed",
+            );
+            fail(err)
+        }
+    }
+}
+
+async fn remove_account(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let account_id = body
+        .get("account_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if account_id.is_empty() {
+        return fail(AppError::json(String::from(
+            "the remove request needs an account_id field",
+        )));
+    }
+    match state.remove_account(&account_id) {
+        Ok(()) => {
+            state.record("POST", "/api/accounts/remove", 200, 0, "one Today account removed");
+            Json(json!({ "ok": true, "accounts": state.account_count() })).into_response()
+        }
+        Err(err) => fail(err),
     }
 }
 
@@ -735,6 +837,7 @@ async fn settings_view(State(state): State<AppState>) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "connected": state.connected_email().is_some(),
         "email": state.connected_email().unwrap_or_default(),
+        "accounts": state.account_count(),
         "api_key_set": api_key_set,
         "readonly_api_key_set": readonly_api_key_set,
         "config": cfg,
@@ -838,6 +941,8 @@ mod tests {
             ("POST", "/api/mail/get"),
             ("GET", "/api/models"),
             ("GET", "/api/settings"),
+            ("GET", "/api/accounts"),
+            ("POST", "/api/mail/direct/accounts"),
         ] {
             assert!(readonly_allowed(method, path), "{} {}", method, path);
         }
@@ -849,6 +954,11 @@ mod tests {
             ("GET", "/api/logs"),
             ("DELETE", "/api/logs"),
             ("GET", "/api/audit"),
+            ("POST", "/api/accounts/refresh"),
+            ("POST", "/api/accounts/remove"),
+            ("POST", "/api/mail/direct/connect"),
+            ("POST", "/api/mail/direct/connect/status"),
+            ("POST", "/api/mail/direct/disconnect"),
         ] {
             assert!(!readonly_allowed(method, path), "{} {}", method, path);
         }
