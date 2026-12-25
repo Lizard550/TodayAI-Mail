@@ -13,7 +13,7 @@
 
 <p>
   <b>Today Gmail Bot</b> is a local web panel and API that reads your Gmail inbox through a Today AI account.<br/>
-  It signs in to one Today AI account with an email code, lists and manages the connected Gmail accounts through the Today connector api directly, and reads messages through that account's own Gmail integration by turning each read into a chat prompt and parsing the answer back into structured mail data on a local panel at port 8787. A one command Cloudflare tunnel can publish that panel on a public link when needed.<br/>
+  It signs in to one or more Today AI accounts with an email code, each holding at most 5 Gmail accounts, keeps a cached map of which Gmail belongs to which Today account so the panel never has to ask Today just to render, and reads messages through the owning account's own Gmail integration by turning each read into a chat prompt and parsing the answer back into structured mail data on a local panel at port 8787. A one command Cloudflare tunnel can publish that panel on a public link when needed.<br/>
   Built and distributed by <b>Yuurisandesu</b>.
 </p>
 
@@ -295,8 +295,11 @@ Other routes:
 | GET | `/api/session` | Connected email and current tunnel state |
 | GET | `/api/models` | Models available to the connected Today AI account |
 | POST | `/api/model` | Switch the model used for mail prompts |
-| POST | `/api/mail/direct/accounts` | Connected Gmail accounts, limits and connection ids, direct connector call, readonly key allowed |
-| POST | `/api/mail/direct/connect` | Start connecting another Gmail account, full key only |
+| GET | `/api/accounts` | Today accounts with their Gmail grouped, from the cached map, readonly key allowed |
+| POST | `/api/accounts/refresh` | Re-read one Today account from the connector api into the map, full key only |
+| POST | `/api/accounts/remove` | Remove one Today account and its saved session, full key only |
+| POST | `/api/mail/direct/accounts` | Connected Gmail accounts, limits and connection ids, from the cached map, readonly key allowed |
+| POST | `/api/mail/direct/connect` | Start connecting a Gmail account into the Today account named by account_id, full key only |
 | POST | `/api/mail/direct/connect/status` | Poll a Gmail connect flow, full key only |
 | POST | `/api/mail/direct/disconnect` | Disconnect one Gmail account by connectionId, full key only |
 | GET | `/api/logs` | Recent request log entries |
@@ -317,23 +320,23 @@ through its Authorize button and sends only to this server.
 
 Open http://127.0.0.1:8787 in a browser. Set `server.api_key` in config.json to a password only you know: every `/api/*` request then needs it in an `X-API-Key` header, and the panel asks for it once and remembers it in the browser. With an empty api key the server only binds `127.0.0.1` and the tunnel will not start. An optional `server.readonly_api_key` reaches only the read routes and gets `403` on login, logout, model changes, logs and the audit trail. Every `/api/*` call is recorded in `database/audit.jsonl` with time, client ip, method, path, which key identity was used and the status, never the key value or any mail content; read it back with `GET /api/audit` using the full key.
 
-The panel lets you connect or disconnect the Today AI account, browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
+The panel lets you add and remove Today AI accounts, connect Gmail into a specific account card (a full card disables its connect button), browse and search mail without typing any curl command, read a full email in a readable view, pick the model used for mail prompts, and watch the live request log with timing and status for every call the panel itself makes.
 
 ---
 
 ## Features
 
 ### Today AI Login
-One Today AI account is connected using an email one time code. The session cookie, the account id, and the connected email are saved locally, encrypted at rest under a key derived from `server.api_key` (or a generated `database/session.key` when no api key is set), and reused on every later run until a new login replaces it. A plaintext session file from an older version is migrated to the encrypted form automatically.
+Today AI accounts are connected using an email one time code, as many as needed. Each account gets a local id like `today-1`, its session cookie is saved encrypted at rest in `database/sessions/today-1.json` under a key derived from `server.api_key` (or a generated `database/session.key` when no api key is set), and only a few sessions stay loaded in memory while the rest sleep on disk. Logging in with a new email adds an account, logging in with a known email refreshes that entry. The old single session file `database/login-state.json` migrates into the map as the first account automatically, without logging out.
 
 ### Gmail Access Through Today AI
-The bot never talks to Google or to any Gmail API directly. Listing, connecting and disconnecting Gmail accounts runs through the Today connector api directly, no chat prompt involved. Reading messages is turned into a plain language instruction, sent to the connected Today AI account as a fresh chat turn, and the account's own Gmail integration on the Today side supplies the actual data.
+The bot never talks to Google or to any Gmail API directly. Listing, connecting and disconnecting Gmail accounts runs through the Today connector api directly, no chat prompt involved. Reading messages is turned into a plain language instruction, sent to the Today AI account that owns the recipient Gmail as a fresh chat turn, with requests to the same account queued instead of bursting while different accounts run side by side, and the account's own Gmail integration on the Today side supplies the actual data.
 
 ### Structured Parsing with Repair
 The chat answer is expected back as JSON in a fixed shape. If the first answer cannot be parsed, the bot asks once more with the same question and the broken answer attached, asking specifically for the same shape again, before giving up.
 
-### Account List
-Calling list with no sender or recipient, or the direct accounts route, reads the linked Gmail accounts from the Today connector api in about a second, with the account limits and one connection id per account. Today allows at most 5 Gmail accounts per Today account. The panel and the direct connect and disconnect routes can add or remove an account without opening the Today app; connect and disconnect need the full api key, the readonly key can only list.
+### Account Map and List
+`database/accounts.json` is the persistent map of Today accounts, their Gmail connections, slot limits and when each entry was last checked. The panel, the accounts route, an empty body list call and mail routing all read this map, so opening the panel or switching tabs never calls Today. The connector api is only read when a Today account finishes logging in, when a Gmail connect through the panel finishes (only that account is refreshed), or when the operator presses the refresh button on one account card. A disconnect updates the map locally because the connection id is already known. Today allows at most 5 Gmail accounts per Today account, so 100 Gmail accounts means 20 Today accounts in the map, still with no connector call per request. A mail request for a Gmail missing from the map, connected outside the panel for example, checks accounts one by one with a pause between them, stops when found, and writes what it learned back into the map.
 
 ### Inbox Search
 Messages between a chosen sender and a chosen recipient are listed with the subject, the date, a short snippet, the message id, and extracted `otp` and `urls` fields. Optional subject, since, and unread filters narrow the list. Every listed message is also kept in an on disk index so a later detail request can find it again by id alone.
@@ -390,6 +393,7 @@ TodayAI-Mail/
 │   └── API.md                           # Full API reference for every route
 ├── openapi.yaml                         # OpenAPI 3.0 spec, served at /openapi.yaml with Swagger UI at /docs
 ├── src/
+│   ├── accounts.rs                      # Persistent Today to Gmail map, routing and legacy migration
 │   ├── gmail/
 │   │   ├── cache.rs                     # Time-based response cache
 │   │   ├── mod.rs

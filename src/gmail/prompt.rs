@@ -60,6 +60,11 @@ pub struct GetQuery {
     pub subject: Option<String>,
     #[serde(default)]
     pub date: Option<String>,
+    /// Local Today account id that owns the recipient Gmail. Filled in
+    /// by the server from the account map when indexing list results,
+    /// never sent to the model.
+    #[serde(default)]
+    pub account_id: Option<String>,
     /// Bypass the reply cache and ask Today again, then refresh the
     /// cache. For one time codes, where a cached reply can be stale.
     #[serde(default)]

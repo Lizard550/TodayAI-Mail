@@ -7,6 +7,7 @@ const Store = (() => {
     logs: [],
     settings: null,
     models: [],
+    accounts: [],
     selectedModel: '',
     loaded: false,
     error: null,
@@ -41,6 +42,17 @@ const Store = (() => {
     }
   }
 
+  // The account map comes from the server file, so loading it never
+  // makes the server call Today. Tab switches render from this state.
+  async function loadAccounts() {
+    try {
+      const data = await GmailAPI.listAccounts();
+      set({ accounts: data.accounts || [] });
+    } catch (err) {
+      set({ accounts: [] });
+    }
+  }
+
   async function loadModels() {
     try {
       const data = await GmailAPI.listModels();
@@ -59,7 +71,7 @@ const Store = (() => {
     }
   }
 
-  return { get, subscribe, set, loadSession, loadModels, loadSettings };
+  return { get, subscribe, set, loadSession, loadAccounts, loadModels, loadSettings };
 })();
 
 window.Store = Store;

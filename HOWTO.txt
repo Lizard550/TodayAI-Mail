@@ -19,7 +19,7 @@ Edit config.json:
 
 DATA FILES
 - Login through ./run.sh login and ./run.sh login-verify
-- Session is saved to database/login-state.json with owner only permission
+- Sessions are saved encrypted per Today account in database/sessions, the account map is database/accounts.json
 - proxy.txt optional, one proxy URL per line, empty file means direct
 - database/index.json maps message ids to sender fields
 
@@ -27,7 +27,7 @@ LOGIN
 1. Run ./run.sh login --email name@example.com
 2. Today sends an email with a code
 3. Run ./run.sh login-verify --code 123456
-4. Or open the panel and use Account, Connect Today account
+4. Or open the panel and use Account, Add Today account. Repeat with another email to add more Today accounts, each holds at most 5 Gmail accounts
 
 BUILD
 make build
@@ -62,7 +62,7 @@ make clean
 make size
 
 NOTES
-- Listing, connecting and disconnecting Gmail accounts uses the Today connector api directly, no chat prompt; Today allows at most 5 Gmail accounts per Today account
+- The Gmail list comes from the cached map in database/accounts.json, opening the panel never calls Today. Connect Gmail from the card of the Today account it should land in, a full card disables its connect button. Refresh on a card re-reads just that account
 - Each message read opens a fresh Today conversation and sends only the fixed prompt
 - list returns metadata only, get returns the full body of one email
 - If Today replies with invalid JSON the prompt is retried once with the same schema

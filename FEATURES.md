@@ -7,9 +7,9 @@ only counts as done when a build or a live check backs it.
 
 | Area | Feature | State |
 | --- | --- | --- |
-| Mail | `POST /api/mail/list`, all connected Gmail accounts through the direct connector api, no chat prompt, no cache | done |
-| Mail | `POST /api/mail/direct/accounts`, accounts plus limits and connection ids; at most 5 Gmail accounts per Today account | done |
-| Mail | `POST /api/mail/direct/connect` and `/connect/status`, add a Gmail account through connector OAuth, full key only | done |
+| Mail | `POST /api/mail/list`, all connected Gmail accounts across every Today account from the cached map, no chat prompt, no connector call | done |
+| Mail | `POST /api/mail/direct/accounts`, accounts plus limits and connection ids from the cached map, explicit full key refresh only; at most 5 Gmail accounts per Today account | done |
+| Mail | `POST /api/mail/direct/connect` and `/connect/status`, add a Gmail account into the Today account named by account_id through connector OAuth, full key only, map refreshed for that account only | done |
 | Mail | `POST /api/mail/direct/disconnect`, remove one Gmail account by connectionId, full key only | done |
 | Mail | `POST /api/mail/inbox`, from and to required, limit clamped to 25 | done |
 | Mail | `POST /api/mail/get`, full body of one email | done |
@@ -28,7 +28,11 @@ only counts as done when a build or a live check backs it.
 | Models | plan refusal carries the model name in the message | done |
 | Session | email code login from the panel and the cli | done |
 | Session | session encrypted at rest under a key derived from `server.api_key`, plaintext files migrated automatically | done |
-| Session | logout removes the saved session | done |
+| Session | logout removes every saved Today account | done |
+| Session | multi Today accounts, persistent map `database/accounts.json`, panel and routing read the map, connector read only on login, connect finish or manual refresh of one account | done |
+| Session | per account encrypted session files, few loaded in memory, legacy single session migrates as first account | done |
+| Session | `GET /api/accounts`, `POST /api/accounts/refresh`, `POST /api/accounts/remove`, readonly may only list | done |
+| Mail | recipient Gmail routed through the map, per account request gate, unknown Gmail discovery checks accounts one by one with a pause | done |
 | Security | `server.api_key` required in the `X-API-Key` header on every `/api/*` route; non loopback bind and tunnel refuse without it | done |
 | Security | `server.readonly_api_key` reaches only the read routes, `403` elsewhere | done |
 | Security | login rate limit, 5 code sends and 10 verify tries per email per minute | done |
@@ -45,12 +49,10 @@ only counts as done when a build or a live check backs it.
 | Ops | release workflow, 6 targets, full bundle | done |
 | Ops | Dockerfile and compose | done |
 | Ops | config edited from the panel | next |
-| Ops | multi Today account pool | next |
 
 ## Next in line
 
 1. config edits from the panel with a restart notice
-2. a second Today account, round robin like the reference bridge
 3. log export for a date range
 
 ## Not planned

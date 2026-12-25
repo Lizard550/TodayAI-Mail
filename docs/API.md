@@ -33,7 +33,7 @@ curl http://127.0.0.1:8787/api/session -H 'X-API-Key: your-password'
 
 An optional second password, `server.readonly_api_key`, can be sent in the
 same header instead. It only reaches the read routes: `GET /api/session`,
-`POST /api/mail/list`, `POST /api/mail/direct/accounts`,
+`GET /api/accounts`, `POST /api/mail/list`, `POST /api/mail/direct/accounts`,
 `POST /api/mail/inbox`, `POST /api/mail/get`,
 `GET /api/models` and `GET /api/settings`. Every other route answers `403`
 with error `forbidden`, so the readonly key is the one to hand to a bot
@@ -75,7 +75,7 @@ Every route answers with:
 
 ### GET /api/session
 
-Answers `{ "ok": true, "connected": true, "email": "name@gmail.com", "tunnel": null }`.
+Answers `{ "ok": true, "connected": true, "email": "name@gmail.com", "accounts": 2, "tunnel": null }`, where email is the first Today account and accounts counts them all.
 `tunnel` is `null` or:
 
 ```json
@@ -97,23 +97,67 @@ sends per email per minute, then `429`.
 { "email": "name@gmail.com", "code": "123456" }
 ```
 
-Answers `{ "ok": true, "email": "name@gmail.com" }`. The session is written
-to `database/login-state.json` with owner only permission, encrypted at
-rest under a key derived from `server.api_key` (or a generated local key
-file when no api key is set), and survives a restart. Limited to 10 verify attempts per email per minute, then `429`.
+Answers `{ "ok": true, "email": "name@gmail.com", "account_id": "today-1", "accounts": 1 }`.
+The session is written encrypted at rest to `database/sessions/today-1.json`
+under a key derived from `server.api_key` (or a generated local key file
+when no api key is set), and survives a restart. A new email adds another
+Today account, a known email refreshes its entry, and the account Gmail
+list is read once from the connector api into `database/accounts.json`.
+Limited to 10 verify attempts per email per minute, then `429`.
 
 ### POST /api/logout
 
-Answers `{ "ok": true }`. The saved session is deleted.
+Answers `{ "ok": true }`. Every saved Today account and session is deleted.
+Use the accounts remove route below to drop just one.
+
+### GET /api/accounts
+
+Every Today account with its Gmail grouped, answered from the cached map
+in `database/accounts.json` with no connector call, so the panel can open
+and switch tabs for free. The readonly key may use this route.
+
+```json
+{
+  "ok": true,
+  "accounts": [
+    {
+      "id": "today-1",
+      "email": "name@gmail.com",
+      "gmail_accounts": ["you@gmail.com"],
+      "connections": [
+        { "email": "you@gmail.com", "connectionId": "...", "provider": "google", "status": "connected", "connectedAt": "2026-12-24T10:00:00Z" }
+      ],
+      "limits": { "max_google_accounts": 5, "current_google_accounts": 1 },
+      "last_checked": "2026-12-25T07:00:00+08:00"
+    }
+  ],
+  "gmail_accounts": ["you@gmail.com"]
+}
+```
+
+`last_checked` is null when an entry has never been read from Today, for
+example right after the old single session migrated into the map.
+
+### POST /api/accounts/refresh
+
+Full key only. Body `{ "account_id": "today-1" }`. Re-reads that one
+account from the connector api and writes it back into the map. This is
+the manual refresh button; nothing refreshes on a timer or when the
+panel opens.
+
+### POST /api/accounts/remove
+
+Full key only. Body `{ "account_id": "today-1" }`. Deletes that map entry
+and its encrypted session file. Other accounts are untouched.
 
 ## Mail
 
 ### POST /api/mail/list
 
-An empty object body `{}` lists every Gmail account connected to the Today
-account through the direct connector api, with no chat prompt and no reply
-cache, in the same shape as the direct accounts route below including
-`limits` and `connections`. Giving `from` or `to` lists messages instead,
+An empty object body `{}` lists every Gmail account across every Today
+account from the cached account map, with no chat prompt and no connector
+call, in the same shape as the direct accounts route below including
+`limits`, `connections` and the grouped `accounts`. Giving `from` or `to` lists messages instead,
 like the inbox route.
 
 Message replies are cached for `mail.list_cache_seconds`. Send
@@ -125,9 +169,12 @@ above.
 
 ### POST /api/mail/direct/accounts
 
-Lists the Gmail accounts connected to the Today account through the Today
-connector api directly, with no chat prompt and no reply cache. The
-readonly key may use this route. An empty object body is enough:
+Lists the Gmail accounts from the cached account map, with no chat
+prompt and no connector call. The readonly key may use this route. An
+empty object body lists every account; `{ "account_id": "today-1" }`
+limits it to one, and `{ "account_id": "today-1", "refresh": true }`
+with the full key re-reads that one account from Today first. The
+readonly key can never trigger a refresh:
 
 ```json
 {
@@ -146,17 +193,23 @@ readonly key may use this route. An empty object body is enough:
 }
 ```
 
-Today allows at most 5 Gmail accounts per Today account; `limits` reports
-the cap and how many slots are used. This is the same reply an empty body
-`POST /api/mail/list` returns.
+Today allows at most 5 Gmail accounts per Today account; `limits` sums
+the cap and used slots across the selected accounts, each connection
+carries `today_account_id` and `today_email`, `accounts` groups the Gmail
+per Today account, and `cached` says whether the answer came straight
+from the map. This is the same reply an empty body `POST /api/mail/list`
+returns.
 
 ### POST /api/mail/direct/connect
 
 Full key only; the readonly key gets `403`. Starts the connector OAuth
-flow for connecting another Gmail account. Empty object body, answers:
+flow for connecting another Gmail account into the Today account named
+by `account_id`, the panel sends the id of the card whose connect button
+was pressed, a full card disables its button. Without `account_id` the
+first account is used. Answers:
 
 ```json
-{ "ok": true, "authorization_url": "https://...", "state": "...", "expires_in_seconds": 1800 }
+{ "ok": true, "account_id": "today-1", "authorization_url": "https://...", "state": "...", "expires_in_seconds": 1800 }
 ```
 
 Open `authorization_url` in a browser to approve the connection, then poll
@@ -171,13 +224,15 @@ Full key only. Body `{ "state": "..." }` from the connect reply. Answers:
 ```
 
 `done` turns true once the status leaves the pending states; `email`
-carries the connected account label once known.
+carries the connected account label once known. A clean finish refreshes
+only the owning account entry in the map.
 
 ### POST /api/mail/direct/disconnect
 
 Full key only. Body `{ "connectionId": "..." }`, copied from a direct
-accounts reply. Removes that Gmail connection and answers
-`{ "ok": true }`.
+accounts reply. The owning Today account is found in the map, the
+connection is removed, the map is updated locally with no extra
+connector call, and the answer is `{ "ok": true, "account_id": "today-1" }`.
 
 ### POST /api/mail/inbox
 
@@ -357,14 +412,24 @@ key is configured:
 
 ## How a mail request runs
 
-Listing the connected Gmail accounts does not use a prompt at all: the
-direct accounts route, and an empty body mail list call, read them from the
-Today connector api in about a second, with the account limits and
-connection ids included. Connecting or disconnecting a Gmail account also
-runs through that connector api, from the panel or the direct routes.
+Listing the connected Gmail accounts uses neither a prompt nor the
+connector api: the accounts route, the direct accounts route and an
+empty body mail list call all answer from `database/accounts.json`, the
+persistent map of Today accounts, their Gmail, slot limits and last
+checked times. The connector api is read only when a Today account
+finishes logging in, when a Gmail connect through the panel finishes
+(only that account), or when an operator refreshes one account by hand.
+Disconnecting updates the map locally. There is no polling and no check
+when the panel opens or switches tabs, so twenty Today accounts cost no
+more connector calls than one.
 
-Reading messages still sends exactly one fixed prompt to the connected
-Today account. The prompt orders a live check, never an answer from
+Reading messages still sends exactly one fixed prompt, routed through
+the map to the Today account that owns the recipient Gmail. Requests to
+the same account queue behind one gate instead of bursting, different
+accounts run side by side, and only a few sessions stay loaded in memory
+while the rest sleep in their encrypted files. A recipient Gmail missing
+from the map triggers a slow one by one connector check with a pause
+between accounts, stopping as soon as it is found. The prompt orders a live check, never an answer from
 memory, and demands one JSON shape: an inbox listing for `messages`, one
 full email for `message`. The panel polls the Today conversation and
 accepts the reply as soon as the message reports itself complete and the
